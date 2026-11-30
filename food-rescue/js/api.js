@@ -8,6 +8,7 @@ import { verifyChain, forListing } from './engine/audit.js';
 import { buildLabel, buildScheduleII, scheduleIICsv } from './engine/records.js';
 import * as W from './engine/workflow.js';
 import * as Dsp from './engine/dispatch.js';
+import * as Acc from './engine/accounts.js';
 
 const routes = [];
 function route(spec, roles, summary, handler, status = 200) {
@@ -73,6 +74,8 @@ route('GET /donor/listings/:id/records', ['donor'], 'Reg 6(3) label + Schedule-I
   const a = s.assignments[l.activeAssignmentId];
   return { label: l.label, scheduleII: buildScheduleII(s, l, a, s.hubs[l.currentHubId]) };
 });
+route('POST /donor/templates', ['donor'], 'Add a dish to the saved menu (Tier 1 quick listing)', ({ s, ctx, body }) => Acc.addTemplate(s, ctx.id, body), 201);
+route('POST /donor/templates/:id/delete', ['donor'], 'Remove a saved dish', ({ s, ctx, params }) => Acc.removeTemplate(s, ctx.id, params.id));
 
 // ============ courier ============
 route('POST /courier/availability', ['courier'], 'Go online / offline', ({ s, ctx, body }) => {
@@ -103,7 +106,10 @@ route('GET /hub/qr', ['hub'], 'Current rotating hub QR payload', ({ s, ctx, now 
   const slot = CFG.qr.slotSec * 1000;
   return { payload: hubQrPayload(h, now), token: hubToken(h, now), expiresAt: (Math.floor(now / slot) + 1) * slot };
 });
-route('POST /hub/status', ['hub'], 'Set open / full / closed', ({ s, ctx, now, body }) => W.hubSetStatus(s, ctx.id, body.status, now));
+route('POST /hub/status', ['hub'], 'Set open / full / closed', ({ s, ctx, now, body }) => {
+  if (body.status !== 'closed' && !s.hubs[ctx.id]?.registration?.verified) throw new ApiError(403, 'HUB_NOT_VERIFIED', 'Ops must verify your registrations and visit your site before you can open for deliveries.');
+  return W.hubSetStatus(s, ctx.id, body.status, now);
+});
 route('GET /hub/inbound', ['hub'], 'Deliveries heading to this hub', ({ s, ctx }) => Object.values(s.assignments).filter((a) => a.hubId === ctx.id && [AS.ACCEPTED, AS.EN_ROUTE, AS.AT_PICKUP, AS.IN_TRANSIT, AS.AT_HUB].includes(a.state)));
 route('POST /hub/deliveries/:id/inspect', ['hub'], 'Inspect seals + arrival temperature; accept or reject', ({ s, ctx, now, params, body }) => { hubOf(s, ctx, params.id); return W.hubInspect(s, ctx.id, params.id, body, now); });
 route('POST /hub/deliveries/:id/otp', ['hub'], 'Issue the single-use receipt OTP (shown only to the hub manager)', ({ s, ctx, now, params }) => { hubOf(s, ctx, params.id); return W.hubIssueOtp(s, ctx.id, params.id, now); });
@@ -116,10 +122,14 @@ route('POST /hub/containers/:id/:action', ['hub'], 'Container lifecycle at the h
 
 // ============ ops ============
 route('GET /ops/overview', ['ops'], 'KPIs, queues and flags', ({ s }) => overview(s));
-route('GET /ops/audit', ['ops'], 'Hash-chained safety audit log', ({ s, body }) => (body.listingId ? forListing(s, body.listingId) : s.audit));
+route('GET /ops/audit', ['ops'], 'Hash-chained safety audit log (one listing, or the latest `limit` entries)', ({ s, body }) => (body.listingId ? forListing(s, body.listingId) : s.audit.slice(-(Math.min(2000, Number(body.limit)) || 500))));
 route('POST /ops/audit/verify', ['ops'], 'Verify the audit hash chain', ({ s }) => verifyChain(s.audit));
 route('POST /ops/listings/:id/review', ['ops'], 'Human review of a Tier 2 listing', ({ s, now, params, body }) => W.reviewListing(s, params.id, body.decision, 'ops', body.note, now));
 route('POST /ops/couriers/:id/ban', ['ops'], 'Ban or unban a courier', ({ s, now, params, body }) => W.banCourier(s, params.id, body.ban !== false, 'ops', now));
+route('POST /ops/couriers/:id/approve', ['ops'], 'Approve (or revoke) a self-registered courier after the hygiene module', ({ s, now, params, body }) => Acc.approveCourier(s, params.id, body.approve !== false, 'ops', now));
+route('POST /ops/hubs/:id/verify', ['ops'], 'Verify (or revoke) a hub after registrations check and site visit', ({ s, now, params, body }) => Acc.verifyHub(s, params.id, body.verified !== false, 'ops', now, body.siteVisit));
+route('POST /ops/donors/:id/tier', ['ops'], 'Set a donor to Tier 1 (licensed kitchen, FSSAI licence number) or back to Tier 2', ({ s, now, params, body }) => Acc.setDonorTier(s, params.id, body, 'ops', now));
+route('POST /ops/partners', ['ops'], 'Add a composting / biogas diversion partner', ({ s, now, body }) => Acc.addPartner(s, body, 'ops', now), 201);
 route('POST /ops/tickets/:id/resolve', ['ops'], 'Resolve a ticket', ({ s, now, params, body }) => W.resolveTicket(s, params.id, body.resolution, 'ops', now));
 route('POST /ops/containers/:id/:action', ['ops'], 'Container actions: return_to_donor, lost', ({ s, now, params, body }) => W.containerAction(s, params.id, params.action, body, 'ops:ops', now));
 route('GET /ops/reports/schedule-ii', ['ops'], 'Schedule-II records (CSV text)', ({ s }) => scheduleIICsv(Object.values(s.listings).filter((l) => l.scheduleII?.lockedAt).map((l) => buildScheduleII(s, l, s.assignments[l.activeAssignmentId] || Object.values(s.assignments).find((a) => a.listingId === l.id && a.custody), s.hubs[l.currentHubId]))));
@@ -135,7 +145,7 @@ export function overview(s) {
     delivered: by(LS.DELIVERED) + by(LS.CLOSED),
     aborted: by(LS.ABORTED),
     openTickets: s.tickets.filter((t) => t.status === 'open').length,
-    chain: verifyChain(s.audit),
+    chain: s.auditMeta || verifyChain(s.audit), // the server sends a pre-verified summary instead of the whole log
   };
 }
 
@@ -151,7 +161,7 @@ export function esgReport(s) {
     thisSession: { rescues: done.length, portions: done.reduce((n, l) => n + l.portions, 0), kg: Math.round(done.reduce((n, l) => n + l.qtyKg, 0) * 10) / 10 },
     containerCycles: containers.reduce((n, c) => n + c.cycles, 0),
     complianceRecords: Object.values(s.listings).filter((l) => l.scheduleII?.lockedAt).length,
-    auditChainHead: verifyChain(s.audit).head || null,
+    auditChainHead: (s.auditMeta || verifyChain(s.audit)).head || null,
     note: 'Diversion data for documentation. Donation is not recognised as compliance under the Solid Waste Management Rules 2026. CO2e is not computed: it needs an approved emission factor.',
   };
 }

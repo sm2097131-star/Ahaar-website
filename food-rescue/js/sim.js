@@ -24,6 +24,14 @@ export function step(s, simDtMs) {
   }
 }
 
+// Humans who are using the app right now (wall-clock ms, keyed "courier:ID" / "hub:ID"). The server writes it on every
+// authenticated request; autopilot bots leave those actors alone. Not part of the persisted state.
+export const humanSeen = {};
+const HUMAN_TTL_MS = 20000;
+export const isHuman = (kind, id) => Date.now() - (humanSeen[`${kind}:${id}`] || 0) < HUMAN_TTL_MS;
+// A courier whose phone reported a GPS fix in the last 30 s is placed by the phone, not by the simulator.
+export const gpsFresh = (c) => !!c.gpsAt && Date.now() - c.gpsAt < 30000;
+
 export function moveCouriers(s, dtMs) {
   for (const c of Object.values(s.couriers)) {
     if (!c.currentAssignmentId) continue;
@@ -35,8 +43,10 @@ export function moveCouriers(s, dtMs) {
     else if (a.state === AS.EN_ROUTE) target = s.donors[l.donorId].loc;
     else if (a.state === AS.IN_TRANSIT) target = s.hubs[a.hubId].loc;
     if (!target) continue;
-    const meters = ((c.speedKmph / D.roadFactor) * 1000 * (dtMs / 1000)) / 3600;
-    c.loc = moveToward(c.loc, target, meters);
+    if (!gpsFresh(c)) {
+      const meters = ((c.speedKmph / D.roadFactor) * 1000 * (dtMs / 1000)) / 3600;
+      c.loc = moveToward(c.loc, target, meters);
+    }
     if (a.state === AS.EN_ROUTE && distM(c.loc, target) <= D.geofenceM) {
       request(s, { role: 'courier', id: c.id }, `POST /courier/assignments/${a.id}/arrive`, {}, s.clock.now);
     }
@@ -54,14 +64,13 @@ const photo = (now, readingC) => ({ id: 'ph_bot_' + now, source: 'live', capture
 
 export function autopilot(s) {
   const now = s.clock.now;
-  const manual = s.env.manual || {};
   const ap = s.env.autopilot;
   for (const a of Object.values(s.assignments)) {
     const l = s.listings[a.listingId];
     const c = s.couriers[a.courierId];
     if (!l || !c) continue;
     const cCtx = { role: 'courier', id: c.id };
-    const botCourier = !c.virtual ? ap.couriers && manual.courier !== c.id && !s.env.faults.ignoreCouriers.includes(c.id) : true;
+    const botCourier = !c.virtual ? ap.couriers && !isHuman('courier', c.id) && !s.env.faults.ignoreCouriers.includes(c.id) : true;
     const call = (path, body) => request(s, cCtx, `POST /courier/assignments/${a.id}/${path}`, body || {}, now);
 
     // one-shot fault: the destination hub closes right after custody transfers
@@ -91,7 +100,7 @@ export function autopilot(s) {
 
     // hub bot
     const hub = s.hubs[a.hubId];
-    if (hub && ap.hubs && manual.hub !== hub.id && a.state === AS.AT_HUB) {
+    if (hub && ap.hubs && !isHuman('hub', hub.id) && a.state === AS.AT_HUB) {
       const hCtx = { role: 'hub', id: hub.id };
       if (!a.hubInspection && wait(s, a.id, 'inspect', 8)) {
         const cooked = l.triage.requirements.needsThermometer;
@@ -102,7 +111,7 @@ export function autopilot(s) {
         if (r.data) (s.bots[a.id] ||= {}).hubOtp = r.data.otp; // told to the courier verbally
       }
     }
-    if (hub && ap.hubs && manual.hub !== hub.id && a.state === AS.DELIVERED && l.status === LS.DELIVERED && wait(s, a.id, 'served', 25)) {
+    if (hub && ap.hubs && !isHuman('hub', hub.id) && a.state === AS.DELIVERED && l.status === LS.DELIVERED && wait(s, a.id, 'served', 25)) {
       request(s, { role: 'hub', id: hub.id }, `POST /hub/listings/${l.id}/served`, { count: Math.round(l.portions * 0.92) }, now);
     }
   }

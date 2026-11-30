@@ -2,7 +2,7 @@
 // hub check-in (geofence + rotating QR), receipt (hub OTP + sealed-container photo), diversion and earnings.
 import { html, fmtTime, fmtDateTime, fmtDur, MIN, HOUR, distM, sha256, etaMin } from '../util.js';
 import { CFG } from '../config.js';
-import { getState, call, read, mutate, refresh } from '../store.js';
+import { getState, call, refresh, isOffline, gpsActive, setGps } from '../store.js';
 import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { chip, banner, clockCard, countdown, empty, rupee, auditList, catLabel, ASSIGN_LABEL, riskChip } from '../ui/components.js';
@@ -17,7 +17,7 @@ const ctx = () => ctxFor('courier');
 const draft = () => (ui.draft.courier ||= {});
 
 // ---------- helpers ----------
-const outbox = (s) => s.outbox[ui.courierId] || [];
+const outbox = () => ui.outbox[ui.courierId] || []; // lives on this phone (localStorage), not on the server
 const queuedGate = (s, aid) => outbox(s).filter((o) => o.kind === 'gate' && o.aid === aid);
 const localDone = (s, a) => a.gate.done + queuedGate(s, a.id).length;
 
@@ -56,7 +56,9 @@ function header(s, c) {
     <div class="row"><div class="score ${c.reliability.score < 40 ? 'low' : c.reliability.score < 60 ? 'mid' : ''}" style="--p:${c.reliability.score}" data-v="${Math.round(c.reliability.score)}" role="img" aria-label="Reliability ${Math.round(c.reliability.score)}"></div>
       <div class="seg"><button class="${c.status === 'available' ? 'on' : ''}" data-act="courier.avail" data-v="1" ${c.banned || c.currentAssignmentId ? 'disabled' : ''}>Online</button><button class="${c.status === 'offline' ? 'on bad' : ''}" data-act="courier.avail" data-v="0" ${c.currentAssignmentId ? 'disabled' : ''}>Offline</button></div></div></div>
     ${c.banned ? banner('bad', 'Account banned after repeated safety flags. Contact ops.', 'Banned.') : ''}
-    ${s.env.offline ? banner('warn', html`No network. Safety steps are saved on this phone and synced, in order, when you reconnect. ${outbox(s).length ? html`<strong>${outbox(s).length} step(s) queued.</strong>` : ''} Hub check-in and delivery need a connection.`, 'Offline mode.') : ''}
+    ${!c.trainingDone && !c.banned ? banner('warn', 'Your account is waiting for approval by ops (hygiene module and kit check). You will start receiving pickup offers once you are approved.', 'Pending approval.') : ''}
+    ${isOffline() ? banner('warn', html`No network. Safety steps are saved on this phone and synced, in order, when you reconnect. ${outbox().length ? html`<strong>${outbox().length} step(s) queued.</strong>` : ''} Hub check-in and delivery need a connection.`, 'Offline mode.') : ''}
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-chg="courier.gps" ${gpsActive() ? 'checked' : ''}><span class="small">Use this phone's GPS for my position ${gpsActive() ? '(on: arrival at the pickup and the hub is detected from your real location)' : '(off: the demo moves you along the route; use +5 min to skip ahead)'}</span></label>
   </section>`;
 }
 
@@ -134,7 +136,7 @@ function transitUi(s, a, l, c) {
     <p class="small muted">Keep the box shut. The clock keeps running. Use "+5 min" in the clock bar to skip ahead on the road.</p>
     <h4>Check in at the hub</h4>
     <div class="field"><label for="qr">Scan the hub's rotating QR (or type the 8-character code shown under it)</label><input id="qr" type="text" data-bind="courier.qrCode" value="${dr.qrCode || ''}" placeholder="e.g. 3F9A12BC" autocomplete="off"></div>
-    <div class="row"><button class="btn sm" data-act="courier.scan">Scan with camera (demo reads the hub screen)</button><button class="btn primary" data-act="courier.checkin" ${s.env.offline ? 'disabled' : ''}>Check in</button></div>
+    <div class="row">${s.derived?.hubQr?.[a.hubId] ? html`<button class="btn sm" data-act="courier.scan">Scan with camera (demo reads the hub screen)</button>` : ''}<button class="btn primary" data-act="courier.checkin" ${isOffline() ? 'disabled' : ''}>Check in</button></div>
     ${dr.errHub ? html`<div style="margin-top:8px">${banner('bad', dr.errHub)}</div>` : ''}
     <div class="row" style="margin-top:12px"><button class="btn sm danger" data-act="courier.incident">Report a problem (accident, leak, breakdown)</button></div>
   </section>`;
@@ -144,7 +146,7 @@ function atHubUi(s, a, l, c) {
   const hub = s.hubs[a.hubId];
   const dr = draft();
   const insp = a.hubInspection;
-  const bot = s.bots[a.id]?.hubOtp;
+  const bot = s.derived?.heardOtp?.[a.id]; // demo only: the autopilot hub manager "tells" the courier the code
   return html`<section class="card"><h3>At ${hub.name}</h3>
     <div class="stack tight">
       <div class="row">${chip('Geofence ✓', 'green')}${chip('Hub QR ✓', 'green')}${chip(a.hubOtp ? 'Receipt OTP issued' : insp?.accept ? 'Waiting for OTP' : 'Waiting for inspection', a.hubOtp ? 'green' : 'amber')}</div>
@@ -154,7 +156,7 @@ function atHubUi(s, a, l, c) {
         <div class="field"><label for="hotp">Receipt OTP from the hub manager</label><input id="hotp" type="text" inputmode="numeric" maxlength="4" data-bind="courier.hubOtp" value="${dr.hubOtp || ''}" autocomplete="off"></div>
         ${bot ? html`<button class="btn sm ghost" data-act="courier.heardOtp">The hub manager tells me the OTP (demo)</button>` : ''}
         <div class="row"><button class="btn sm" data-act="courier.hubPhoto">Photo of sealed containers at the hub</button>${dr.hubPhoto ? html`<img class="photo" src="${dr.hubPhoto.thumb}" alt="Sealed containers at the hub">` : ''}</div>
-        <button class="btn primary" data-act="courier.confirm" ${s.env.offline ? 'disabled' : ''}>Confirm delivery</button>` : ''}
+        <button class="btn primary" data-act="courier.confirm" ${isOffline() ? 'disabled' : ''}>Confirm delivery</button>` : ''}
       ${dr.errHub ? banner('bad', dr.errHub) : ''}
     </div></section>`;
 }
@@ -218,11 +220,12 @@ export function render(s) {
 export const onInput = () => {};
 
 // ---------- actions ----------
-const act = (path, body) => call(ctx(), `POST /courier/assignments/${currentJobId()}/${path}`, body || {});
 const currentJobId = () => { const s = getState(); const a = currentJob(s, s.couriers[ui.courierId]); return a?.id; };
+const act = (path, body) => call(ctx(), `POST /courier/assignments/${currentJobId()}/${path}`, body || {});
 const fail = (r) => { toast(r.error.message, 'bad'); return r; };
+const queue = (op) => { (ui.outbox[ui.courierId] ||= []).push(op); saveUi(); refresh(); };
 
-function gateStep(step) {
+async function gateStep(step) {
   const s = getState();
   const c = s.couriers[ui.courierId];
   const a = currentJob(s, c);
@@ -240,8 +243,9 @@ function gateStep(step) {
   if (step === 4) body = { noOffOdour: dr.noOffOdour ?? true, noVisibleSpoilage: dr.noVisibleSpoilage ?? true, segregationOk: dr.segregationOk ?? true, vegMatches: dr.vegMatches ?? true };
   if (step === 5) body = { otp: (dr.otp || '').trim(), stickerPlaced: !!dr.sticker };
 
-  if (s.env.offline) return offlineGate(s, a, l, step, body, dr);
-  const r = call(ctx(), `POST /courier/assignments/${a.id}/gate/${step}`, body);
+  if (isOffline()) return offlineGate(s, a, l, step, body, dr);
+  const r = await call(ctx(), `POST /courier/assignments/${a.id}/gate/${step}`, body);
+  if (r.error?.code === 'NETWORK') return offlineGate(s, a, l, step, body, dr); // the connection dropped mid-request: keep the step on the phone
   if (r.error) {
     const k = step === 3 ? 'err3' : step === 4 ? 'err4' : step === 5 ? 'err5' : null;
     if (k) dr[k] = r.error.message;
@@ -255,6 +259,8 @@ function gateStep(step) {
   else toast(`Step ${step} done`, 'good');
 }
 
+// Offline: check what the phone can check (order, photo, temperature rule), queue the step, and let the server verify the rest on sync.
+// The donor OTP is deliberately NOT checkable on the phone: the server never sends it, so it cannot be brute-forced offline.
 function offlineGate(s, a, l, step, body, dr) {
   const done = localDone(s, a);
   if (step !== done + 1) return toast(`Complete step ${done + 1} first.`, 'bad');
@@ -263,38 +269,45 @@ function offlineGate(s, a, l, step, body, dr) {
     const ev = evaluatePickupTemp(l, Number(body.tempC), s.env.ambientC);
     if (ev.result === 'fail') { dr.err3 = ev.text; dr.canReject = true; refresh(); return toast(ev.text, 'bad'); }
   }
-  if (step === 5) {
-    if (sha256(String(body.otp) + ':' + a.id) !== a.otpCommit) { dr.err5 = 'Wrong OTP (checked on this phone).'; refresh(); return toast(dr.err5, 'bad'); }
-    if (!body.stickerPlaced) return toast('Place the custody sticker first.', 'bad');
-  }
-  mutate((st) => { (st.outbox[ui.courierId] ||= []).push({ kind: 'gate', aid: a.id, step, body, clientTs: st.clock.now }); });
+  if (step === 5 && !body.stickerPlaced) return toast('Place the custody sticker first.', 'bad');
+  queue({ kind: 'gate', aid: a.id, step, body, clientTs: s.clock.now });
   toast(`Step ${step} saved offline. It will sync when you reconnect.`, 'info');
 }
 
-export function syncAll() {
-  const s = getState();
-  for (const [cid, ops] of Object.entries(s.outbox)) {
-    if (!ops.length) continue;
-    const r = call({ role: 'courier', id: cid }, 'POST /courier/sync', { ops });
+let syncing = false;
+export async function syncAll() {
+  const ops = ui.outbox[ui.courierId];
+  if (syncing || !ops?.length || isOffline()) return;
+  syncing = true;
+  try {
+    const cid = ui.courierId;
+    const r = await call(ctx(), 'POST /courier/sync', { ops: [...ops] });
+    if (r.error) return toast(r.error.code === 'NETWORK' ? 'Still offline. Your steps stay on this phone.' : r.error.message, 'bad');
     const res = r.data || [];
     const bad = res.find((x) => !x.ok);
-    mutate((st) => { st.outbox[cid] = []; });
+    ui.outbox[cid] = [];
+    saveUi();
+    refresh();
     toast(bad ? `Sync conflict at step ${bad.step}: ${bad.message}` : `Synced ${res.length} offline step(s).`, bad ? 'bad' : 'good');
+  } finally {
+    syncing = false;
   }
 }
 
 registerActions({
   'courier.tab': (el) => { ui.tab.courier = el.dataset.t; saveUi(); refresh(); },
-  'courier.avail': (el) => { const r = call(ctx(), 'POST /courier/availability', { available: el.dataset.v === '1' }); if (r.error) toast(r.error.message, 'bad'); },
-  'courier.accept': (el) => { const r = call(ctx(), `POST /courier/assignments/${el.dataset.id}/accept`); if (r.error) fail(r); else toast('Job accepted. Start your trip.', 'good'); },
-  'courier.decline': (el) => { const r = call(ctx(), `POST /courier/assignments/${el.dataset.id}/decline`); if (r.error) fail(r); },
-  'courier.depart': () => {
+  'courier.gps': (el) => setGps(el.checked),
+  'courier.avail': async (el) => { const r = await call(ctx(), 'POST /courier/availability', { available: el.dataset.v === '1' }); if (r.error) toast(r.error.message, 'bad'); },
+  'courier.accept': async (el) => { const r = await call(ctx(), `POST /courier/assignments/${el.dataset.id}/accept`); if (r.error) fail(r); else toast('Job accepted. Start your trip.', 'good'); },
+  'courier.decline': async (el) => { const r = await call(ctx(), `POST /courier/assignments/${el.dataset.id}/decline`); if (r.error) fail(r); },
+  'courier.depart': async () => {
     const s = getState();
     const a = currentJob(s, s.couriers[ui.courierId]);
-    if (s.env.offline) { mutate((st) => { (st.outbox[ui.courierId] ||= []).push({ kind: 'depart', aid: a.id, clientTs: st.clock.now }); }); return toast('Saved offline.', 'info'); }
-    const r = act('depart'); if (r.error) fail(r);
+    if (isOffline()) { queue({ kind: 'depart', aid: a.id, clientTs: s.clock.now }); return toast('Saved offline.', 'info'); }
+    const r = await act('depart');
+    if (r.error) fail(r);
   },
-  'courier.cancel': () => { const r = act('cancel', { reason: 'courier cancelled' }); if (r.error) fail(r); else toast('Cancelled. Dispatch will re-assign.', 'info'); },
+  'courier.cancel': async () => { const r = await act('cancel', { reason: 'courier cancelled' }); if (r.error) fail(r); else toast('Cancelled. Dispatch will re-assign.', 'info'); },
   'courier.readLabel': () => {
     const s = getState();
     const a = currentJob(s, s.couriers[ui.courierId]);
@@ -312,38 +325,39 @@ registerActions({
     refresh();
   },
   'courier.photoGallery': () => { const dr = draft(); dr.photo = { ...galleryPhoto(getState().clock.now), readingC: Number(dr.temp) || 65, thumb: '' }; refresh(); },
-  'courier.thermFail': () => { const r = act('thermometer-failure'); if (r.error) fail(r); else toast('Reported. Ops has been notified.', 'info'); },
+  'courier.thermFail': async () => { const r = await act('thermometer-failure'); if (r.error) fail(r); else toast('Reported. Ops has been notified.', 'info'); },
   'courier.gate': (el) => gateStep(Number(el.dataset.step)),
-  'courier.reject': (el) => {
-    const r = act('reject-pickup', { code: el.dataset.code });
+  'courier.reject': async (el) => {
+    const r = await act('reject-pickup', { code: el.dataset.code });
     if (r.error) fail(r); else toast(r.data.reassigned ? 'Released. Dispatch will find another courier.' : 'Pickup refused. The batch is diverted; the donor is notified.', 'info');
   },
   'courier.scan': () => {
     const s = getState();
     const a = currentJob(s, s.couriers[ui.courierId]);
-    const r = read({ role: 'hub', id: a.hubId }, 'GET /hub/qr');
-    draft().qrCode = r.data.token;
+    const token = s.derived?.hubQr?.[a.hubId];
+    if (!token) return toast('Type the code shown under the hub QR.', 'bad');
+    draft().qrCode = token;
     toast('Camera read the code on the hub screen.', 'info');
     refresh();
   },
-  'courier.checkin': () => {
+  'courier.checkin': async () => {
     const s = getState();
     const dr = draft();
     const a = currentJob(s, s.couriers[ui.courierId]);
     const code = String(dr.qrCode || '').trim().toUpperCase();
-    const r = act('hub/checkin', { qrPayload: `AHR1|${a.hubId}|${code}` });
+    const r = await act('hub/checkin', { qrPayload: `AHR1|${a.hubId}|${code}` });
     if (r.error) { dr.errHub = r.error.message; toast(r.error.message, 'bad'); refresh(); } else { dr.errHub = null; toast('Checked in. Wait for the hub manager to inspect.', 'good'); }
   },
-  'courier.heardOtp': () => { const s = getState(); const a = currentJob(s, s.couriers[ui.courierId]); draft().hubOtp = s.bots[a.id]?.hubOtp || ''; refresh(); },
+  'courier.heardOtp': () => { const s = getState(); const a = currentJob(s, s.couriers[ui.courierId]); draft().hubOtp = s.derived?.heardOtp?.[a.id] || ''; refresh(); },
   'courier.hubPhoto': () => { draft().hubPhoto = demoSealedPhoto(getState().clock.now); refresh(); },
-  'courier.confirm': () => {
+  'courier.confirm': async () => {
     const dr = draft();
     if (!dr.hubPhoto) return toast('Take the photo of the sealed containers first.', 'bad');
-    const r = act('hub/confirm', { otp: String(dr.hubOtp || '').trim(), photo: dr.hubPhoto });
+    const r = await act('hub/confirm', { otp: String(dr.hubOtp || '').trim(), photo: dr.hubPhoto });
     if (r.error) { dr.errHub = r.error.message; toast(r.error.message, 'bad'); refresh(); } else toast('Delivered. Payout unlocks after reconciliation.', 'good');
   },
-  'courier.incident': () => { const r = act('incident', { text: 'Courier reported a problem in transit' }); if (r.error) fail(r); else toast('Reported. Ops opened a ticket and the batch is diverted.', 'info'); },
-  'courier.diverted': () => { const r = act('diverted'); if (r.error) fail(r); else toast('Thanks. Diversion recorded.', 'good'); },
+  'courier.incident': async () => { const r = await act('incident', { text: 'Courier reported a problem in transit' }); if (r.error) fail(r); else toast('Reported. Ops opened a ticket and the batch is diverted.', 'info'); },
+  'courier.diverted': async () => { const r = await act('diverted'); if (r.error) fail(r); else toast('Thanks. Diversion recorded.', 'good'); },
 });
 
 export { donorOtp };

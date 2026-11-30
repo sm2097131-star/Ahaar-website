@@ -1,0 +1,16 @@
+{
+  "name": "ahaar-food-rescue",
+  "version": "1.0.0",
+  "description": "Ahaar: surplus food rescue platform (Node.js backend + browser client)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "start:live": "node server/index.js --live",
+    "dev": "node --watch server/index.js",
+    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs"
+  }
+}

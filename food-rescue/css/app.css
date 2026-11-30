@@ -154,3 +154,12 @@ details.fold { border: 1px solid var(--line); border-radius: var(--r-sm); paddin
 .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; } .flow .n { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--surface); font-size: .8rem; text-align: center; } .flow .n b { display: block; font-size: 1.15rem; }
 .flow .n.on { border-color: var(--green); background: var(--green-soft); } .flow .n.bad { border-color: var(--red); } .flow .arrow { display: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* accounts, sign-in */
+.dock[hidden] { display: none; }
+.userchip { font-size: .84rem; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--green-soft); border: 1px solid var(--line); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.userchip small { font-weight: 400; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; font-size: .68rem; margin-left: 4px; }
+.authwrap { max-width: 1000px; margin: 0 auto; }
+.authwrap .seg { max-width: 360px; }
+.fold { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.fold > summary { cursor: pointer; font-weight: 600; }

@@ -1,8 +1,8 @@
 // Hub app (night shelter / NGO kitchen / etc.): rotating QR, inbound deliveries, seal + temperature inspection,
 // receipt OTP, aggregate "portions served" (no beneficiary data), container wash loop, capacity and status.
-import { html, fmtTime, etaMin, MIN, distM } from '../util.js';
+import { html, fmtTime, etaMin, MIN, distM, hubToken, hubQrPayload } from '../util.js';
 import { CFG } from '../config.js';
-import { getState, call, read, mutate, refresh } from '../store.js';
+import { getState, call, refresh } from '../store.js';
 import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast, qrSvg } from '../ui/dom.js';
 import { chip, banner, clockCard, countdown, empty, riskChip, catLabel } from '../ui/components.js';
@@ -14,9 +14,11 @@ const ctx = () => ctxFor('hub');
 const draft = () => (ui.draft.hub ||= { otps: {} });
 const TYPE = { night_shelter: 'Night shelter', ngo_kitchen: 'NGO community kitchen', childcare_institution: "Children's home (sealed food only)", hospital_kitchen: 'Hospital attendant kitchen', community_fridge: 'Staffed community fridge' };
 
+// The hub manager's device holds the hub key, so it computes the rotating QR itself (same function the server checks against).
 function qrBlock(s) {
   const h = s.hubs[ui.hubId];
-  const r = read(ctx(), 'GET /hub/qr').data;
+  const slot = CFG.qr.slotSec * 1000;
+  const r = { payload: hubQrPayload(h, s.clock.now), token: hubToken(h, s.clock.now), expiresAt: (Math.floor(s.clock.now / slot) + 1) * slot };
   return html`<div style="text-align:center">${{ __raw: qrSvg(r.payload, 168) }}<div class="mono" style="font-size:1.1rem;letter-spacing:.2em;margin-top:6px">${r.token}</div>
     <div class="small muted">Rotates every ${CFG.qr.slotSec} s · changes in ${countdown(r.expiresAt, s.clock.now)}</div></div>`;
 }
@@ -42,7 +44,7 @@ function inboundCard(s, h, a) {
       <div class="row"><button class="btn primary" data-act="hub.accept" data-id="${a.id}">Accept delivery</button>
         <select data-bind="hub.reason" aria-label="Reject reason"><option value="seal_broken">Reject: seals broken</option><option value="temperature">Reject: temperature unsafe</option><option value="capacity_full">Reject: hub is full</option></select><button class="btn danger" data-act="hub.reject" data-id="${a.id}">Reject</button></div>` : ''}
     ${a.state === AS.AT_HUB && insp?.accept ? html`<div style="margin-top:10px">${banner('good', 'Accepted. ' + (insp.verdict?.text || ''))}
-      ${a.hubOtp ? html`<h4 style="margin-top:10px">Receipt OTP: tell the courier</h4><div class="otp">${dr.otps[a.id] || '••••'}</div><p class="small muted">Single use. The courier must enter it and photograph the sealed containers at your door before delivery is recorded.</p>` : html`<button class="btn primary" data-act="hub.otp" data-id="${a.id}" style="margin-top:8px">Issue receipt OTP</button>`}</div>` : ''}
+      ${a.hubOtp ? html`<h4 style="margin-top:10px">Receipt OTP: tell the courier</h4><div class="otp">${dr.otps[a.id] || s.derived?.otps?.[a.id] || '••••'}</div><p class="small muted">Single use. The courier must enter it and photograph the sealed containers at your door before delivery is recorded.</p>` : html`<button class="btn primary" data-act="hub.otp" data-id="${a.id}" style="margin-top:8px">Issue receipt OTP</button>`}</div>` : ''}
   </div>`;
 }
 
@@ -61,12 +63,12 @@ export function render(s) {
   const util = Math.min(100, Math.round((h.capacity.used / h.capacity.portionsPerDay) * 100));
   const tab = ui.tab.hub;
   return html`<div class="stack" style="max-width:980px;margin:0 auto">
-    <section class="card"><div class="row between"><div><h2 style="margin:0">${h.name}</h2><div class="row">${chip(TYPE[h.type], 'blue')}${chip('NGO Darpan ' + h.registration.ngoDarpanId, 'muted')}${h.registration.twelveA ? chip('12A / 80G', 'muted') : ''}${chip('FSSAI reg ' + h.registration.fssaiReg, 'muted')}${chip('Site visit ' + h.registration.siteVisit, 'green')}</div></div>
+    <section class="card"><div class="row between"><div><h2 style="margin:0">${h.name}</h2><div class="row">${chip(TYPE[h.type], 'blue')}${h.registration.ngoDarpanId ? chip('NGO Darpan ' + h.registration.ngoDarpanId, 'muted') : ''}${h.registration.twelveA ? chip('12A / 80G', 'muted') : ''}${h.registration.fssaiReg ? chip('FSSAI reg ' + h.registration.fssaiReg, 'muted') : ''}${h.registration.verified ? chip('Site visit ' + h.registration.siteVisit, 'green') : chip('Not verified yet', 'amber')}</div></div>
       <div class="seg" role="group" aria-label="Hub status"><button class="${h.status === 'open' ? 'on' : ''}" data-act="hub.status" data-v="open">Open</button><button class="${h.status === 'full' ? 'on warn' : ''}" data-act="hub.status" data-v="full">Full</button><button class="${h.status === 'closed' ? 'on bad' : ''}" data-act="hub.status" data-v="closed">Closed</button></div></div>
       <div class="row" style="margin-top:8px"><div style="flex:1;min-width:180px"><div class="small muted">Capacity today: ${h.capacity.used} of ${h.capacity.portionsPerDay} portions</div><div class="meter ${util > 85 ? 'bad' : util > 60 ? 'warn' : ''}"><i style="width:${util}%"></i></div></div>
         <div class="small muted">${h.caps.canReheat ? 'Can reheat · ' : 'No reheating · '}${h.caps.coldRoom ? 'cold room · ' : 'no cold room · '}${h.caps.sealedOnly ? 'sealed food only · ' : ''}${h.caps.diet.includes('nonveg') ? 'veg + non-veg' : 'vegetarian only'}</div></div>
       ${h.note ? html`<p class="small muted" style="margin-top:6px">${h.note}</p>` : ''}
-      ${h.status !== 'open' ? banner('warn', 'Inbound deliveries are re-routed to other hubs while you are ' + h.status + '. Dispatch re-checks every few seconds, including couriers already on the road.') : ''}</section>
+      ${!h.registration.verified ? banner('warn', 'Ops has not verified this hub yet (registrations check and site visit). You stay closed and receive no deliveries until it does.', 'Pending verification.') : h.status !== 'open' ? banner('warn', 'Inbound deliveries are re-routed to other hubs while you are ' + h.status + '. Dispatch re-checks every few seconds, including couriers already on the road.') : ''}</section>
     <div class="seg"><button class="${tab === 'inbound' ? 'on' : ''}" data-act="hub.tab" data-t="inbound">Inbound (${inbound.length + toServe.length})</button><button class="${tab === 'containers' ? 'on' : ''}" data-act="hub.tab" data-t="containers">Containers (${conts.length})</button><button class="${tab === 'log' ? 'on' : ''}" data-act="hub.tab" data-t="log">Cold-chain log</button></div>
     ${tab === 'inbound' ? html`<div class="grid2"><div class="stack">${inbound.map((a) => inboundCard(s, h, a))}${toServe.map((l) => servedCard(s, l))}${!inbound.length && !toServe.length ? empty('Nothing inbound. Deliveries to this hub appear here as soon as a courier accepts.') : ''}</div>
       <div class="stack"><section class="card"><h3>Your hub QR</h3><p class="small muted">Show this to arriving couriers. They must be inside the ${h.geofenceM} m geofence and scan the <em>current</em> code, so a photo of an old QR is useless.</p><div data-live="qr">${qrBlock(s)}</div></section>
@@ -82,29 +84,29 @@ export const onInput = () => {};
 
 registerActions({
   'hub.tab': (el) => { ui.tab.hub = el.dataset.t; saveUi(); refresh(); },
-  'hub.status': (el) => { const r = call(ctx(), 'POST /hub/status', { status: el.dataset.v }); if (r.error) toast(r.error.message, 'bad'); else toast('Hub is now ' + el.dataset.v, 'info'); },
-  'hub.accept': (el) => {
+  'hub.status': async (el) => { const r = await call(ctx(), 'POST /hub/status', { status: el.dataset.v }); if (r.error) toast(r.error.message, 'bad'); else toast('Hub is now ' + el.dataset.v, 'info'); },
+  'hub.accept': async (el) => {
     const dr = draft();
-    const r = call(ctx(), `POST /hub/deliveries/${el.dataset.id}/inspect`, { sealOk: dr.sealOk ?? true, tempC: dr.tempC === '' ? undefined : dr.tempC, accept: true });
+    const r = await call(ctx(), `POST /hub/deliveries/${el.dataset.id}/inspect`, { sealOk: dr.sealOk ?? true, tempC: dr.tempC === '' ? undefined : dr.tempC, accept: true });
     if (r.error) toast(r.error.message, 'bad');
     else { const a = getState().assignments[el.dataset.id]; toast(a.hubInspection.accept ? 'Accepted. Issue the receipt OTP.' : 'Rejected: ' + a.hubInspection.reasons.join('; '), a.hubInspection.accept ? 'good' : 'bad'); dr.tempC = ''; }
   },
-  'hub.reject': (el) => {
+  'hub.reject': async (el) => {
     const dr = draft();
     const reason = dr.reason || 'seal_broken';
-    const r = call(ctx(), `POST /hub/deliveries/${el.dataset.id}/inspect`, { sealOk: reason === 'seal_broken' ? false : dr.sealOk ?? true, tempC: dr.tempC === '' || dr.tempC == null ? (reason === 'temperature' ? 30 : undefined) : dr.tempC, accept: false, reason });
+    const r = await call(ctx(), `POST /hub/deliveries/${el.dataset.id}/inspect`, { sealOk: reason === 'seal_broken' ? false : dr.sealOk ?? true, tempC: dr.tempC === '' || dr.tempC == null ? (reason === 'temperature' ? 30 : undefined) : dr.tempC, accept: false, reason });
     toast(r.error ? r.error.message : 'Delivery rejected. Dispatch handles the re-route or diversion.', r.error ? 'bad' : 'info');
   },
-  'hub.otp': (el) => {
-    const r = call(ctx(), `POST /hub/deliveries/${el.dataset.id}/otp`);
+  'hub.otp': async (el) => {
+    const r = await call(ctx(), `POST /hub/deliveries/${el.dataset.id}/otp`);
     if (r.error) return toast(r.error.message, 'bad');
     draft().otps[el.dataset.id] = r.data.otp;
-    mutate((s) => { (s.bots[el.dataset.id] ||= {}).heardOtp = r.data.otp; }); // a courier bot "hears" it from the manager
+    refresh();
   },
-  'hub.served': (el) => {
+  'hub.served': async (el) => {
     const v = draft().served?.[el.dataset.id] ?? Math.round(getState().listings[el.dataset.id].portions * 0.92);
-    const r = call(ctx(), `POST /hub/listings/${el.dataset.id}/served`, { count: v });
+    const r = await call(ctx(), `POST /hub/listings/${el.dataset.id}/served`, { count: v });
     toast(r.error ? r.error.message : 'Recorded. The Schedule-II record is complete.', r.error ? 'bad' : 'good');
   },
-  'hub.cont': (el) => { const r = call(ctx(), `POST /hub/containers/${el.dataset.id}/${el.dataset.a}`, {}); if (r.error) toast(r.error.message, 'bad'); },
+  'hub.cont': async (el) => { const r = await call(ctx(), `POST /hub/containers/${el.dataset.id}/${el.dataset.a}`, {}); if (r.error) toast(r.error.message, 'bad'); },
 });

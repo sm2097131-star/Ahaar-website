@@ -14,6 +14,8 @@ import { LS } from '../engine/statemachine.js';
 import { scheduleIICsv, SCHEDULE_II_FIELDS, buildScheduleII } from '../engine/records.js';
 
 const ctx = () => ctxFor('donor');
+const hub0 = (s, l) => s.hubs[l.currentHubId];
+const COOKED_CATS = ['rice_dish', 'dal_curry', 'dairy_sweet', 'egg_meat_fish', 'cold_only', 'roti_dry'];
 
 function score(v) {
   return html`<div class="score ${v < 40 ? 'low' : v < 60 ? 'mid' : ''}" style="--p:${v}" data-v="${v}" role="img" aria-label="Reliability score ${v} of 100"></div>`;
@@ -46,8 +48,9 @@ function listingsTab(s, d) {
 
 function detail(s, d, l) {
   const a = Object.values(s.assignments).find((x) => x.id === l.activeAssignmentId) || null;
-  const otpRes = read(ctx(), `GET /donor/listings/${l.id}/otp`);
-  const rec = read(ctx(), `GET /donor/listings/${l.id}/records`).data;
+  // the handover OTP is derived on the server (it needs the donor's secret) and arrives only while the courier is at the door
+  const otpRes = { data: s.derived?.otp?.[l.id] };
+  const rec = { label: l.label, scheduleII: buildScheduleII(s, l, a, hub0(s, l)) };
   const hub = s.hubs[l.currentHubId];
   const t = l.triage;
   const cancellable = ![LS.IN_TRANSIT, LS.AT_HUB, LS.DELIVERED, LS.CLOSED, LS.REJECTED, LS.CANCELLED, LS.EXPIRED, LS.ABORTED].includes(l.status);
@@ -92,6 +95,21 @@ function newTab(s, d) {
   return d.tier === 1 ? newT1(s, d) : newT2(s, d);
 }
 
+// Saved dishes drive the 30-second listing flow. A new Tier 1 kitchen starts with none, so it builds its menu here.
+function menuEditor(d) {
+  const f = (ui.draft.tpl ||= {});
+  const cat = f.category || 'rice_dish';
+  return html`<details class="fold" style="margin-top:10px" ${d.templates.length ? '' : 'open'}><summary>${d.templates.length ? 'Edit my saved dishes' : 'Add your first dish'}</summary>
+    ${d.templates.length ? html`<ul class="small" style="padding-left:16px">${d.templates.map((t) => html`<li>${t.title} <span class="muted">(${catLabel(t.category).split(' (')[0]}, ${t.portions} portions)</span> <button type="button" class="btn sm ghost" data-act="donor.delTpl" data-id="${t.id}">Remove</button></li>`)}</ul>` : ''}
+    <div class="cols2"><div class="field"><label for="tpl-title">Dish name</label><input id="tpl-title" type="text" data-bind="tpl.title" value="${f.title || ''}" placeholder="e.g. Veg biryani"></div>
+      <div class="field"><label for="tpl-cat">Category</label><select id="tpl-cat" data-bind="tpl.category">${Object.entries(CATEGORIES).map(([k, c]) => html`<option value="${k}" ${cat === k ? 'selected' : ''}>${c.label}</option>`)}</select></div>
+      <div class="field"><label for="tpl-veg">Veg / non-veg</label><select id="tpl-veg" data-bind="tpl.vegStatus"><option value="veg" ${f.vegStatus !== 'nonveg' && f.vegStatus !== 'egg' ? 'selected' : ''}>Vegetarian</option><option value="egg" ${f.vegStatus === 'egg' ? 'selected' : ''}>Contains egg</option><option value="nonveg" ${f.vegStatus === 'nonveg' ? 'selected' : ''}>Non-vegetarian</option></select></div>
+      <div class="field"><label for="tpl-hold">Usually held</label><select id="tpl-hold" data-bind="tpl.holding"><option value="hot_held" ${(f.holding || 'hot_held') === 'hot_held' ? 'selected' : ''}>Hot at 60 C or above</option><option value="chilled" ${f.holding === 'chilled' ? 'selected' : ''}>Chilled at 5 C or below</option><option value="ambient" ${f.holding === 'ambient' ? 'selected' : ''}>Room temperature</option></select></div>
+      <div class="field"><label for="tpl-kg">Kg per portion</label><input id="tpl-kg" type="number" step="0.01" min="0.02" data-bind="tpl.kgPerPortion" data-type="number" value="${f.kgPerPortion ?? ''}" placeholder="0.30"></div>
+      <div class="field"><label for="tpl-n">Usual number of portions</label><input id="tpl-n" type="number" min="1" data-bind="tpl.portions" data-type="number" value="${f.portions ?? ''}" placeholder="50"></div></div>
+    <button type="button" class="btn primary sm" data-act="donor.addTpl">Save dish</button></details>`;
+}
+
 function newT1(s, d) {
   const dr = ui.draft.listing;
   const tpl = dr && d.templates.find((t) => t.id === dr.tplId);
@@ -100,6 +118,7 @@ function newT1(s, d) {
       <p class="muted small">Pick a saved dish, confirm the quantity and when it was cooked, accept the declaration. Triage runs instantly.</p>
       <div class="tplgrid">${d.templates.map((t) => html`<div class="item ${dr?.tplId === t.id ? 'sel' : ''}" data-act="donor.tpl" data-id="${t.id}" tabindex="0" role="button">${t.title}<small>${catLabel(t.category).split(' (')[0]}</small></div>`)}</div>
       ${d.recurring.length ? html`<div class="row" style="margin-top:10px"><span class="muted small">Recurring slot:</span>${d.recurring.map((r) => html`<button class="btn sm" data-act="donor.recurring" data-id="${r.id}">${r.label}: list now</button>`)}</div>` : ''}
+      ${menuEditor(d)}
     </div>
     ${tpl ? html`<form class="card" data-form="t1" autocomplete="off">
       <h3>${tpl.title}</h3>
@@ -187,6 +206,8 @@ function previewHtml(res) {
     ${t.conditions.map((c) => html`<div>· ${c}</div>`)}<div class="small" style="margin-top:4px">Passing triage is not a food-safety test. Temperature and seals are verified by the courier at pickup.</div></div>`;
 }
 
+let previewSeq = 0;
+let previewTimer = 0;
 export function refreshPreview() {
   const el = document.getElementById('preview');
   if (!el) return;
@@ -194,7 +215,15 @@ export function refreshPreview() {
   const d = s.donors[ui.donorId];
   const input = currentInput(s, d);
   if (!input) { el.innerHTML = ''; return; }
-  el.innerHTML = previewHtml(read(ctx(), 'POST /donor/listings/preview', input)).__raw;
+  // dry-run triage runs on the server; debounce typing and ignore answers that arrive out of order
+  const seq = ++previewSeq;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    const res = await read(ctx(), 'POST /donor/listings/preview', input);
+    if (seq !== previewSeq) return;
+    const target = document.getElementById('preview');
+    if (target) target.innerHTML = res.error?.code === 'NETWORK' ? '' : previewHtml(res).__raw;
+  }, 150);
 }
 
 // ---------- records ----------
@@ -218,11 +247,11 @@ export function render(s) {
 export const afterRender = () => { if (ui.tab.donor === 'new') refreshPreview(); };
 export const onInput = () => refreshPreview();
 
-function submit(tier) {
+async function submit(tier) {
   const s = getState();
   const d = s.donors[ui.donorId];
   const input = currentInput(s, d);
-  const res = call(ctx(), 'POST /donor/listings', input);
+  const res = await call(ctx(), 'POST /donor/listings', input);
   if (res.error) {
     ui.draft.formErr = res.error.message + (res.error.missing ? ' Missing: ' + res.error.missing.join(', ') : '');
     toast(res.error.message, 'bad');
@@ -262,9 +291,22 @@ registerActions({
   },
   'donor.submit1': (el, ev) => { ev.preventDefault(); submit(1); },
   'donor.submit2': (el, ev) => { ev.preventDefault(); submit(2); },
-  'donor.cancel': (el) => {
-    const r = call(ctx(), `POST /donor/listings/${el.dataset.id}/cancel`);
+  'donor.cancel': async (el) => {
+    const r = await call(ctx(), `POST /donor/listings/${el.dataset.id}/cancel`);
     toast(r.error ? r.error.message : 'Pickup cancelled.', r.error ? 'bad' : 'info');
+  },
+  'donor.addTpl': async () => {
+    const f = (ui.draft.tpl ||= {});
+    const r = await call(ctx(), 'POST /donor/templates', { title: f.title, category: f.category || 'rice_dish', vegStatus: f.vegStatus || 'veg', holding: f.holding || 'hot_held', kgPerPortion: f.kgPerPortion, portions: f.portions });
+    if (r.error) return toast(r.error.message, 'bad');
+    ui.draft.tpl = null;
+    toast('Dish saved to your menu.', 'good');
+    refresh();
+  },
+  'donor.delTpl': async (el) => {
+    const r = await call(ctx(), `POST /donor/templates/${el.dataset.id}/delete`);
+    if (r.error) toast(r.error.message, 'bad');
+    else { if (ui.draft.listing?.tplId === el.dataset.id) ui.draft.listing = null; toast('Dish removed.', 'info'); }
   },
   'donor.demoPhoto': () => {
     const s = getState();

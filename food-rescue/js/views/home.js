@@ -1,16 +1,18 @@
 import { html, raw } from '../util.js';
-import { SCENARIOS } from '../sim.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { ui, saveUi } from '../ui/state.js';
-import { mutate, getState } from '../store.js';
-import { runScenario } from '../sim.js';
+import { getConfig, getMe, isDemo, sim } from '../store.js';
 import { banner } from '../ui/components.js';
 import { LS } from '../engine/statemachine.js';
 import { BRAND } from '../config.js';
 
-const count = (s, ...st) => Object.values(s.listings).filter((l) => st.includes(l.status)).length;
+// counts come from the server, so they cover every listing and not only the ones this user may open
+const count = (s, ...st) => st.reduce((n, k) => n + (s.pipeline?.[k] || 0), 0);
+const ROLE_OPEN = { donor: 'Open Donor app', courier: 'Open Courier app', hub: 'Open Hub app', ops: 'Open Ops console' };
 
 export function render(s) {
+  const demo = isDemo() && !!getMe()?.demo;
+  const scenarios = getConfig()?.scenarios || [];
   const nodes = [
     ['Triage / review', count(s, LS.REVIEW), 'Rules + AI triage', false],
     ['Dispatch queue', count(s, LS.QUEUED, LS.OFFERED), 'Offers, 2-min timeout', false],
@@ -24,10 +26,9 @@ export function render(s) {
   return html`<div class="stack">
     <section class="hero">
       <h1>${BRAND.name}: safe surplus food, delivered to verified hubs</h1>
-      <p class="muted">A hyperlocal dispatch prototype for Indian cities. Food moves from licensed kitchens to verified hubs inside a strict time and temperature window. Every handover is logged in a tamper-evident chain, and nobody films beneficiaries.</p>
-      <div class="row"><button class="btn primary" data-act="home.scenario" data-id="happy">Run the main demo</button>
-        <button class="btn" data-act="home.go" data-p="donor">Open Donor app</button><button class="btn" data-act="home.go" data-p="courier">Open Courier app</button>
-        <button class="btn" data-act="home.go" data-p="hub">Open Hub app</button><button class="btn" data-act="home.go" data-p="ops">Open Ops console</button></div>
+      <p class="muted">A hyperlocal dispatch platform for Indian cities. Food moves from licensed kitchens to verified hubs inside a strict time and temperature window. Every handover is logged in a tamper-evident chain, and nobody films beneficiaries.</p>
+      <div class="row">${demo ? html`<button class="btn primary" data-act="home.scenario" data-id="happy">Run the main demo</button>` : ''}
+        ${(demo ? ['donor', 'courier', 'hub', 'ops'] : [getMe().role]).map((p) => html`<button class="btn ${demo ? '' : 'primary'}" data-act="home.go" data-p="${p}">${ROLE_OPEN[p]}</button>`)}</div>
     </section>
 
     ${banner('warn', html`The custody record (timestamps, temperatures, OTPs, hash-chained log, Schedule-II record) is an <strong>evidence trail</strong>. It does <strong>not</strong> transfer legal liability: under the 2019 Surplus Food Regulations the donor (Reg 4(3)) and the distribution organisation (Reg 5) both keep their duties. The prototype never claims otherwise.`, 'Read this first.')}
@@ -36,10 +37,10 @@ export function render(s) {
       <div class="flow">${nodes.map(([t, n, sub, bad]) => html`<div class="n ${n ? 'on' : ''} ${bad && n ? 'bad' : ''}"><b>${n}</b>${t}<div class="muted small">${sub}</div></div>`)}</div>
     </section>
 
-    <section class="stack"><h2>Run a scenario</h2>
-      <p class="muted">Each button creates a real listing through the API and switches on the autopilot actors (couriers, hubs) so you can watch the whole flow in the Ops console. You can take over any actor at any time from the top bar.</p>
-      <div class="grid3">${SCENARIOS.map((sc) => html`<div class="card"><h3>${sc.title}</h3><p class="muted small">${sc.blurb}</p><button class="btn primary sm" data-act="home.scenario" data-id="${sc.id}">Run scenario</button></div>`)}</div>
-    </section>
+    ${demo ? html`<section class="stack"><h2>Run a scenario</h2>
+      <p class="muted">Each button creates a real listing through the server API and switches on the autopilot actors (couriers, hubs) so you can watch the whole flow in the Ops console. You can take over any actor at any time from the top bar.</p>
+      <div class="grid3">${scenarios.map((sc) => html`<div class="card"><h3>${sc.title}</h3><p class="muted small">${sc.blurb}</p><button class="btn primary sm" data-act="home.scenario" data-id="${sc.id}">Run scenario</button></div>`)}</div>
+    </section>` : ''}
 
     <section class="card"><h2>Where each guardrail lives</h2>
       <div class="tblwrap"><table class="tbl"><thead><tr><th>Guardrail</th><th>How it works in this build</th><th>See it</th></tr></thead><tbody>
@@ -55,23 +56,21 @@ export function render(s) {
 
     <section class="card soft"><h3>What is simulated</h3>
       <ul class="small"><li>AI photo triage: image quality is measured for real; seal, label OCR and banned-item detection are driven by a demo selector (no vision model is wired in).</li>
-        <li>Paid fleet API, SMS/WhatsApp, payments, GPS and the camera are simulated. Couriers move along straight lines at city speeds.</li>
-        <li>All businesses, hubs, people, licence numbers and history are fictional. Costs and prices are planning estimates.</li></ul>
+        <li>Paid fleet API, SMS/WhatsApp, payments and the thermometer camera are simulated. Couriers move along straight lines at city speeds unless they switch on their phone's GPS.</li>
+        ${demo ? html`<li>All businesses, hubs, people, licence numbers and history in demo mode are fictional. Costs and prices are planning estimates.</li>` : html`<li>Costs and prices are planning estimates. Photo evidence is not yet cryptographically tied to the camera: see the production gaps in the blueprint.</li>`}</ul>
     </section>
   </div>`;
 }
 
 registerActions({
   'home.go': (el) => { location.hash = el.dataset.p; },
-  'home.scenario': (el) => {
-    mutate((s) => {
-      const r = runScenario(s, el.dataset.id);
-      if (!r) return;
-      const res = r.result;
-      if (res.error) toast(res.error.message, 'bad');
-      else toast(`Scenario started: ${r.scenario.title}`, 'good');
-      ui.tab.ops = 'live'; saveUi();
-      location.hash = 'ops';
-    });
+  'home.scenario': async (el) => {
+    const r = await sim('/scenario', { id: el.dataset.id });
+    if (!r.ok) return toast(r.error?.message || 'Could not start the scenario.', 'bad');
+    if (r.result?.error) toast(r.result.error.message, 'bad');
+    else toast(`Scenario started: ${r.scenario.title}`, 'good');
+    ui.tab.ops = 'live';
+    saveUi();
+    location.hash = 'ops';
   },
 });

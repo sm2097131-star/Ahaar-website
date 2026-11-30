@@ -101,6 +101,8 @@ const K = [
 ];
 const rotr = (x, n) => (x >>> n) | (x << (32 - n));
 export function sha256(msg) {
+  // The Node server installs a native implementation here (same output, much faster). Browsers use the code below.
+  if (globalThis.__AHAAR_SHA256) return globalThis.__AHAAR_SHA256(msg);
   const bytes = new TextEncoder().encode(msg);
   const l = bytes.length;
   const padded = new Uint8Array(((l + 9 + 63) >> 6) << 6);

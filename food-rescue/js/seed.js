@@ -23,9 +23,31 @@ function donor(id, code, name, type, tier, locality, loc, extra = {}) {
   };
 }
 
+// A production-style start: no fictional businesses, hubs, couriers or history. Real accounts register themselves;
+// ops approves couriers, hubs and Tier 1 kitchens. The two partners are placeholders: replace them with real
+// composting / biogas partners (POST /ops/partners) before the first pickup, and delete these.
+export function createEmptyState(now = Date.now()) {
+  const c = CITY.center;
+  return {
+    meta: { version: 1, seq: 0, createdAt: now, mode: 'live' },
+    clock: { now, speed: 1, running: true },
+    env: { ambientC: 30, offline: false, autopilot: { couriers: false, hubs: false }, faults: { ignoreCouriers: [], closeHubOnCustody: false, thermometerFails: false, disableFallback: true } },
+    org: { name: 'Ahaar Food Rescue (set your SFDO name)', address: 'Set the registered address', note: 'Surplus food distribution organisation details are configured by the operator.' },
+    donors: {}, hubs: {}, couriers: {}, containers: {}, listings: {}, assignments: {},
+    partners: {
+      ptn_placeholder_1: { id: 'ptn_placeholder_1', name: 'Composting partner (placeholder, replace)', type: 'composting', loc: { lat: c.lat - 0.03, lng: c.lng - 0.02 } },
+      ptn_placeholder_2: { id: 'ptn_placeholder_2', name: 'Biogas partner (placeholder, replace)', type: 'biogas', loc: { lat: c.lat + 0.03, lng: c.lng + 0.03 } },
+    },
+    audit: [], tickets: [], photos: {}, ledger: [], outbox: {}, notices: [], bots: {},
+    billing: { subscriptions: {}, csrPool: { name: 'CSR sponsor pool', balance: 0, spent: 0 }, depositForfeitedInr: 0 },
+    stats: { mealsTotal: 0, kgTotal: 0, rescues: 0, abortedDiverted: 0, daily: [0, 0, 0, 0, 0, 0, 0], note: 'Live counters.' },
+    cityName: CITY.name,
+  };
+}
+
 export function createSeed(now = defaultStart()) {
   const s = {
-    meta: { version: 1, seq: 0, createdAt: now },
+    meta: { version: 1, seq: 0, createdAt: now, mode: 'demo' },
     clock: { now, speed: 60, running: false },
     env: { ambientC: 24, offline: false, autopilot: { couriers: true, hubs: true }, faults: { ignoreCouriers: [], closeHubOnCustody: false, thermometerFails: false } },
     org: { name: 'Ahaar Food Rescue Trust (demo SFDO)', address: 'Demo address, Pune', note: 'Registered as a surplus food distribution organisation under the FSS (Recovery and Distribution of Surplus Food) Regulations 2019 (registration pending in this demo)' },

@@ -225,6 +225,8 @@ Safety clock (`js/engine/risk.js: computeClock`):
 
 ### 4.1 Endpoints (generated from `js/api.js`)
 
+Every route below is served by the Node server as `METHOD /api<path>` (for example `POST /api/donor/listings`). Besides these engine routes the server adds `/api/auth/*` (login, register, logout, password), `/api/state` (the caller's role-scoped snapshot), `/api/courier/location` (phone GPS), `/api/admin/*` (accounts) and, in demo mode only, `/api/sim/*` (clock, scenarios, faults).
+
 All routes require a role-scoped session. Ownership is enforced server-side (a donor can only read their own listings; a courier can only act on their own assignments; a hub can only inspect deliveries addressed to it). Mutating calls should carry an `Idempotency-Key` in production.
 
 | Route | Roles | What it does |
@@ -236,6 +238,8 @@ All routes require a role-scoped session. Ownership is enforced server-side (a d
 | `POST /donor/listings/:id/cancel` | donor | Cancel before custody transfers |
 | `GET /donor/listings/:id/otp` | donor | Handover OTP; only revealed while the courier is at the pickup point |
 | `GET /donor/listings/:id/records` | donor | Reg 6(3) label + Schedule-II record |
+| `POST /donor/templates` | donor | Add a dish to the saved menu (Tier 1 quick listing) |
+| `POST /donor/templates/:id/delete` | donor | Remove a saved dish |
 | `POST /courier/availability` | courier | Go online / offline |
 | `GET /courier/offers` | courier | Live offers for this courier |
 | `POST /courier/assignments/:id/accept` | courier | Accept an offer |
@@ -259,10 +263,14 @@ All routes require a role-scoped session. Ownership is enforced server-side (a d
 | `POST /hub/listings/:id/served` | hub | Record aggregate portions served (no beneficiary data) |
 | `POST /hub/containers/:id/:action` | hub | Container lifecycle at the hub: emptied, washed |
 | `GET /ops/overview` | ops | KPIs, queues and flags |
-| `GET /ops/audit` | ops | Hash-chained safety audit log |
+| `GET /ops/audit` | ops | Hash-chained safety audit log (one listing, or the latest `limit` entries) |
 | `POST /ops/audit/verify` | ops | Verify the audit hash chain |
 | `POST /ops/listings/:id/review` | ops | Human review of a Tier 2 listing |
 | `POST /ops/couriers/:id/ban` | ops | Ban or unban a courier |
+| `POST /ops/couriers/:id/approve` | ops | Approve (or revoke) a self-registered courier after the hygiene module |
+| `POST /ops/hubs/:id/verify` | ops | Verify (or revoke) a hub after registrations check and site visit |
+| `POST /ops/donors/:id/tier` | ops | Set a donor to Tier 1 (licensed kitchen, FSSAI licence number) or back to Tier 2 |
+| `POST /ops/partners` | ops | Add a composting / biogas diversion partner |
 | `POST /ops/tickets/:id/resolve` | ops | Resolve a ticket |
 | `POST /ops/containers/:id/:action` | ops | Container actions: return_to_donor, lost |
 | `GET /ops/reports/schedule-ii` | ops | Schedule-II records (CSV text) |
@@ -331,10 +339,10 @@ Cost and volume figures are **planning estimates**, not verified.
 
 | Area | Prototype | Needs |
 |---|---|---|
-| Auth | Persona switcher | Phone-OTP login, role-scoped JWT, device binding; KYC via DigiLocker/PAN/UPI name match (avoid storing Aadhaar numbers) |
-| Backend | In-browser engine, localStorage | Server, PostgreSQL/PostGIS, queues, idempotency, rate limits |
-| Audit | Hash chain in memory | Append-only table, external anchoring, retention policy |
-| OTPs | Deterministic derivation | Server-issued, single-use, time-boxed, SMS via TRAI DLT or WhatsApp utility template |
+| Auth | Done: email + password (scrypt), HttpOnly session cookies, sign-up for donors / couriers / hubs, ops approval, per-IP and per-account rate limits | Phone-OTP login, device binding, MFA for ops; KYC via DigiLocker/PAN/UPI name match (avoid storing Aadhaar numbers) |
+| Backend | Done: one Node.js process owns the state, the clock and the dispatch loop; SQLite snapshots; role-scoped state; same engine code as the browser | PostgreSQL/PostGIS, several instances behind a queue, idempotency keys, a proper job runner instead of a 1 s timer |
+| Audit | Hash chain in memory, mirrored row by row into an insert-only SQLite table; the server restores from the mirror after a restart | External anchoring of the chain head (so the operator cannot rewrite both copies), retention policy |
+| OTPs | Derived on the server from per-donor / per-hub keys; the donor OTP is shown only on the donor's screen and never sent to the courier | Server-issued, single-use, time-boxed codes, SMS via TRAI DLT or WhatsApp utility template |
 | Vision | Quality measured; semantics simulated | Real model behind the same reject/flag-only contract |
 | Camera integrity | Demo camera | In-app capture with signed metadata and device attestation |
 | Maps/ETAs | Straight line x 1.35 | Routing API (Google Maps free tier / Ola Maps / Mappls), traffic |

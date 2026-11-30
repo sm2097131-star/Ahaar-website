@@ -1,11 +1,11 @@
-// UI-only state (which persona/tab is open, form drafts). Separate from the domain state.
-const KEY = 'ahaar.ui.v2';
+// UI-only state (which page/tab is open, form drafts, the courier's offline outbox). Separate from the server's domain state.
+const KEY = 'ahaar.ui.v3';
 
 export const ui = {
   persona: 'home',
-  donorId: 'don_banquet',
-  courierId: 'cou_arjun',
-  hubId: 'hub_shanti',
+  donorId: null,
+  courierId: null,
+  hubId: null,
   tab: { donor: 'listings', courier: 'jobs', hub: 'inbound', ops: 'live' },
   listingId: null,
   opsListingId: null,
@@ -13,6 +13,11 @@ export const ui = {
   auditFilter: '',
   dockOpen: null,
   theme: null,
+  // courier phone: steps captured while offline wait here until they can be synced, in order (survives a page reload)
+  outbox: {},
+  simOffline: false, // demo "Network down" switch (a real dropped connection is detected separately)
+  useGps: false,
+  demoAs: {}, // last demo account used per role
 };
 
 try {
