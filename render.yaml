@@ -1,0 +1,33 @@
+# Render Blueprint: New -> Blueprint -> pick this repo. The app lives in ./food-rescue.
+#
+# This is the free, demo-mode setup: seeded fictional data, simulated clock, demo accounts (password demo1234).
+# The free plan has no persistent disk and sleeps after ~15 min idle, so data resets whenever the service restarts.
+#
+# For a real (live-mode) deployment switch to a paid plan, add the disk and admin settings below, and set AHAAR_MODE=live:
+#   plan: starter
+#   disk:
+#     name: ahaar-data
+#     mountPath: /var/data
+#     sizeGB: 1
+#   envVars: AHAAR_DATA_DIR=/var/data, AHAAR_MODE=live, AHAAR_ADMIN_EMAIL=you@example.com, AHAAR_ADMIN_PASSWORD (sync: false)
+services:
+  - type: web
+    name: ahaar
+    runtime: node
+    plan: free
+    rootDir: food-rescue
+    buildCommand: npm install --no-audit --no-fund # the server has no dependencies; this only prepares the runtime
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION # node:sqlite needs Node 22.13 or newer
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: AHAAR_MODE
+        value: demo
+      - key: AHAAR_SECURE_COOKIES # Render terminates HTTPS
+        value: "1"
+      - key: AHAAR_TRUST_PROXY # real client IP comes from X-Forwarded-For
+        value: "1"
