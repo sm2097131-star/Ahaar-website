@@ -1,64 +1,61 @@
-import { html, raw } from '../util.js';
+import { html } from '../util.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { ui, saveUi } from '../ui/state.js';
 import { getConfig, getMe, isDemo, sim } from '../store.js';
 import { banner } from '../ui/components.js';
 import { LS } from '../engine/statemachine.js';
-import { BRAND } from '../config.js';
 
 // counts come from the server, so they cover every listing and not only the ones this user may open
 const count = (s, ...st) => st.reduce((n, k) => n + (s.pipeline?.[k] || 0), 0);
-const ROLE_OPEN = { donor: 'Open Donor app', courier: 'Open Courier app', hub: 'Open Hub app', ops: 'Open Ops console' };
+const ROLE_OPEN = { donor: 'Open my Donor app', courier: 'Open my Courier app', hub: 'Open my Hub app', ops: 'Open the Ops console' };
 
 export function render(s) {
   const demo = isDemo() && !!getMe()?.demo;
   const scenarios = getConfig()?.scenarios || [];
-  const nodes = [
-    ['Triage / review', count(s, LS.REVIEW), 'Rules + AI triage', false],
-    ['Dispatch queue', count(s, LS.QUEUED, LS.OFFERED), 'Offers, 2-min timeout', false],
-    ['Assigned', count(s, LS.ASSIGNED, LS.EN_ROUTE), 'Courier on the way', false],
-    ['Pickup gate', count(s, LS.AT_PICKUP), '5 steps + OTP', false],
-    ['In transit', count(s, LS.IN_TRANSIT), 'Courier custody', false],
-    ['At hub', count(s, LS.AT_HUB), 'Geofence + QR + OTP', false],
-    ['Delivered', count(s, LS.DELIVERED, LS.CLOSED), 'Records locked', false],
-    ['Diverted', count(s, LS.ABORTED), 'Composting / biogas', true],
+  const stages = [
+    ['Finding a courier', count(s, LS.REVIEW, LS.QUEUED, LS.OFFERED)],
+    ['Courier on the way', count(s, LS.ASSIGNED, LS.EN_ROUTE, LS.AT_PICKUP)],
+    ['In transit', count(s, LS.IN_TRANSIT)],
+    ['At the hub', count(s, LS.AT_HUB)],
+    ['Delivered', count(s, LS.DELIVERED, LS.CLOSED)],
   ];
+  const diverted = count(s, LS.ABORTED);
   return html`<div class="stack">
     <section class="hero">
-      <h1>${BRAND.name}: safe surplus food, delivered to verified hubs</h1>
-      <p class="muted">A hyperlocal dispatch platform for Indian cities. Food moves from licensed kitchens to verified hubs inside a strict time and temperature window. Every handover is logged in a tamper-evident chain, and nobody films beneficiaries.</p>
-      <div class="row">${demo ? html`<button class="btn primary" data-act="home.scenario" data-id="happy">Run the main demo</button>` : ''}
-        ${(demo ? ['donor', 'courier', 'hub', 'ops'] : [getMe().role]).map((p) => html`<button class="btn ${demo ? '' : 'primary'}" data-act="home.go" data-p="${p}">${ROLE_OPEN[p]}</button>`)}</div>
+      <h1>Safe surplus food, delivered to verified hubs</h1>
+      <p class="muted">A donor lists surplus food. A courier collects it after a safety check. A verified hub confirms it arrived.</p>
+      <div class="row">${demo ? html`<button class="btn primary" data-act="home.scenario" data-id="happy">Run the demo</button>` : html`<button class="btn primary" data-act="home.go" data-p="${getMe().role}">${ROLE_OPEN[getMe().role]}</button>`}</div>
     </section>
 
-    ${banner('warn', html`The custody record (timestamps, temperatures, OTPs, hash-chained log, Schedule-II record) is an <strong>evidence trail</strong>. It does <strong>not</strong> transfer legal liability: under the 2019 Surplus Food Regulations the donor (Reg 4(3)) and the distribution organisation (Reg 5) both keep their duties. The prototype never claims otherwise.`, 'Read this first.')}
-
-    <section class="card"><h2>Live pipeline</h2>
-      <div class="flow">${nodes.map(([t, n, sub, bad]) => html`<div class="n ${n ? 'on' : ''} ${bad && n ? 'bad' : ''}"><b>${n}</b>${t}<div class="muted small">${sub}</div></div>`)}</div>
+    <section class="card"><h2>Right now</h2>
+      <div class="flow">${stages.map(([t, n]) => html`<div class="n ${n ? 'on' : ''}"><b>${n}</b>${t}</div>`)}</div>
+      ${diverted ? html`<p class="small muted" style="margin:8px 0 0">${diverted} batch(es) were diverted to composting because they could not be delivered safely.</p>` : ''}
     </section>
 
-    ${demo ? html`<section class="stack"><h2>Run a scenario</h2>
-      <p class="muted">Each button creates a real listing through the server API and switches on the autopilot actors (couriers, hubs) so you can watch the whole flow in the Ops console. You can take over any actor at any time from the top bar.</p>
-      <div class="grid3">${scenarios.map((sc) => html`<div class="card"><h3>${sc.title}</h3><p class="muted small">${sc.blurb}</p><button class="btn primary sm" data-act="home.scenario" data-id="${sc.id}">Run scenario</button></div>`)}</div>
-    </section>` : ''}
+    ${banner('warn', 'The custody record is an evidence trail. It does not transfer legal liability: the donor and the distribution organisation keep their duties under the 2019 Surplus Food Regulations.')}
 
-    <section class="card"><h2>Where each guardrail lives</h2>
-      <div class="tblwrap"><table class="tbl"><thead><tr><th>Guardrail</th><th>How it works in this build</th><th>See it</th></tr></thead><tbody>
-        <tr><td>Truthful declaration, no blanket waiver</td><td>Donor attests prep time, storage state, veg/non-veg and ingredients <em>up to handover</em>. The text hash is logged. No death/illness waiver exists.</td><td>Donor: New listing</td></tr>
-        <tr><td>Non-skippable 5-step pickup gate</td><td>Server enforces step order. Live thermometer photo must match the typed reading. Custody moves only after donor OTP + sticker.</td><td>Courier: At pickup</td></tr>
-        <tr><td>Accountability for bad checks</td><td>Photo mismatch, implausible temperature drop, broken seals at the hub: courier flagged, payout frozen, 3 flags = ban. False declarations: donor strikes, suspend, blacklist.</td><td>Ops: Queue and flags</td></tr>
-        <tr><td>Zero beneficiary filming</td><td>No beneficiary table, no recipient camera, no recipient QR. Proof is at the hub: geofence + rotating QR + hub OTP + sealed-container photo. Hubs record aggregate portions only.</td><td>Hub app</td></tr>
-        <tr><td>Shelf-life decay guard</td><td>Every offer and every re-assignment recomputes the safe window. If the food cannot reach a hub in time it is diverted to composting.</td><td>Scenario: decay guard</td></tr>
-        <tr><td>Tier 2 restrictions</td><td>Questionnaire + AI photo triage + reliability score; only sealed packaged food. AI can reject or send to review, never approve.</td><td>Donor (Tier 2) + Ops review</td></tr>
-        <tr><td>Tamper-evident audit</td><td>SHA-256 hash chain over every safety event. Edit one record and verification fails at that entry.</td><td>Ops: Audit</td></tr>
+    ${demo && scenarios.length ? html`<details class="fold"><summary>More demo scenarios</summary>
+      <p class="muted small">Each one creates a real listing and switches on the autopilot couriers and hubs. Watch it in the Ops console.</p>
+      <div class="grid3">${scenarios.map((sc) => html`<div class="card"><h3>${sc.title}</h3><p class="muted small">${sc.blurb}</p><button class="btn primary sm" data-act="home.scenario" data-id="${sc.id}">Run</button></div>`)}</div>
+    </details>` : ''}
+
+    <details class="fold"><summary>How the safety rules work</summary>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Rule</th><th>How it works</th></tr></thead><tbody>
+        <tr><td>Truthful declaration</td><td>The donor attests prep time, storage and veg/non-veg up to handover. No blanket waiver exists.</td></tr>
+        <tr><td>Five-step pickup check</td><td>The server enforces the order. The thermometer photo must match the typed reading. Custody moves only after the donor OTP.</td></tr>
+        <tr><td>Accountability</td><td>Bad checks flag the courier and freeze the payout; three flags is a ban. False declarations give the donor strikes.</td></tr>
+        <tr><td>No beneficiary filming</td><td>Proof of delivery is at the hub (location, rotating QR, OTP, photo of sealed containers). Hubs report a headcount only.</td></tr>
+        <tr><td>Shelf-life guard</td><td>If food cannot reach a hub in time it is diverted to composting.</td></tr>
+        <tr><td>Tier 2 donors</td><td>Households send sealed packaged food only, after a questionnaire and photo triage. AI can reject or flag, never approve.</td></tr>
+        <tr><td>Tamper-evident log</td><td>Every safety event is in a SHA-256 hash chain; editing one record breaks verification.</td></tr>
       </tbody></table></div>
-    </section>
+    </details>
 
-    <section class="card soft"><h3>What is simulated</h3>
-      <ul class="small"><li>AI photo triage: image quality is measured for real; seal, label OCR and banned-item detection are driven by a demo selector (no vision model is wired in).</li>
-        <li>Paid fleet API, SMS/WhatsApp, payments and the thermometer camera are simulated. Couriers move along straight lines at city speeds unless they switch on their phone's GPS.</li>
-        ${demo ? html`<li>All businesses, hubs, people, licence numbers and history in demo mode are fictional. Costs and prices are planning estimates.</li>` : html`<li>Costs and prices are planning estimates. Photo evidence is not yet cryptographically tied to the camera: see the production gaps in the blueprint.</li>`}</ul>
-    </section>
+    <details class="fold"><summary>What is simulated</summary>
+      <ul class="small"><li>Photo triage: image quality is measured for real; seal, label and banned-item detection use a demo selector.</li>
+        <li>The paid fleet, SMS, payments and the thermometer camera are simulated. Couriers move in straight lines unless they switch on phone GPS.</li>
+        ${demo ? html`<li>All businesses, hubs and people in demo mode are fictional.</li>` : html`<li>Photo evidence is not yet tied to the camera: see the production gaps in the blueprint.</li>`}</ul>
+    </details>
   </div>`;
 }
 

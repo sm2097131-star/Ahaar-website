@@ -126,11 +126,14 @@ function newT1(s, d) {
         <div class="field"><label for="f-portions">Portions</label><input id="f-portions" type="number" min="1" data-bind="listing.portions" data-type="number" value="${dr.portions}"></div>
         <div class="field"><label for="f-cooked">Cooked / ended hot-holding</label><select id="f-cooked" data-bind="listing.cookedMinAgo" data-type="number">${[10, 20, 30, 40, 60, 90, 120, 180].map((m) => html`<option value="${m}" ${dr.cookedMinAgo === m ? 'selected' : ''}>${m} min ago</option>`)}</select></div>
         <div class="field"><label for="f-hold">Storage state since cooking</label><select id="f-hold" data-bind="listing.holding"><option value="hot_held" ${dr.holding === 'hot_held' ? 'selected' : ''}>Hot-held at 60 C or above</option><option value="chilled" ${dr.holding === 'chilled' ? 'selected' : ''}>Chilled at 5 C or below (with cooling log)</option><option value="ambient" ${dr.holding === 'ambient' ? 'selected' : ''}>Room temperature</option></select></div>
+      </div>
+      <details class="fold" style="margin:10px 0"><summary>More options (probe reading, packaging, pickup time, refused items)</summary>
+      <div class="cols2" style="margin-top:8px">
         <div class="field"><label for="f-probe">Your probe reading (optional, C)</label><input id="f-probe" type="number" step="0.5" data-bind="listing.donorProbeC" data-type="number" value="${dr.donorProbeC ?? ''}"></div>
         <div class="field"><label for="f-cont">Packaging</label><select id="f-cont" data-bind="listing.containerMode"><option value="platform" ${dr.containerMode === 'platform' ? 'selected' : ''}>Platform returnable containers (QR-tracked)</option><option value="own_certified" ${dr.containerMode === 'own_certified' ? 'selected' : ''}>My own certified food-grade containers</option><option value="none" ${dr.containerMode === 'none' ? 'selected' : ''}>Original sealed packs</option></select></div>
         <div class="field"><label for="f-pick">Pickup within</label><select id="f-pick" data-bind="listing.pickupWithinMin" data-type="number">${[30, 45, 60, 90, 120].map((m) => html`<option value="${m}" ${dr.pickupWithinMin === m ? 'selected' : ''}>${m} min</option>`)}</select></div>
       </div>
-      <details class="fold"><summary>Anything from this list? (these are refused; tick to see why)</summary>
+      <p class="small" style="margin:8px 0 4px"><strong>Is any of this true?</strong> These are refused:</p>
         ${[['plateLeftover', 'Plate / customer-returned leftovers'], ['buffetTray', 'From a self-service buffet tray'], ['rawEggMayo', 'Contains raw-egg mayonnaise or dips'], ['reheatedBefore', 'Already reheated once']].map(([k, t]) => html`<label class="check"><input type="checkbox" data-bind="listing.flags.${k}" data-type="bool" ${dr.flags[k] ? 'checked' : ''}><span>${t}</span></label>`)}</details>
       <div id="preview" class="stack tight" style="margin:12px 0"></div>
       <label class="check"><input type="checkbox" data-bind="listing.attest" data-type="bool" ${dr.attest ? 'checked' : ''}><span class="small">${ATTEST_T1}</span></label>

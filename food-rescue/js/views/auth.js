@@ -8,6 +8,7 @@ import { getConfig, login, demoLogin, register, refresh } from '../store.js';
 
 const dr = () => (ui.draft.auth ||= { tab: 'signin', role: 'donor' });
 const ROLE_LABEL = { donor: 'Donor', courier: 'Courier', hub: 'Hub', ops: 'Ops' };
+const ROLE_HINT = { donor: 'has food to give', courier: 'picks it up', hub: 'receives it', ops: 'oversees everything' };
 const HUB_TYPES = [['night_shelter', 'Night shelter'], ['ngo_kitchen', 'NGO community kitchen'], ['childcare_institution', "Children's home (sealed food only)"], ['hospital_kitchen', 'Hospital attendant kitchen'], ['community_fridge', 'Staffed community fridge']];
 
 const input = (id, label, bind, { type = 'text', ph = '', ac = '', attrs = '' } = {}) => html`<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" data-bind="auth.${bind}" value="${dr()[bind] ?? ''}" placeholder="${ph}" autocomplete="${ac || 'off'}" ${attrs}></div>`;
@@ -51,7 +52,7 @@ export function render() {
   const registering = d.tab === 'register';
   return html`<div class="stack authwrap">
     <section class="hero"><h1>${BRAND.name}: safe surplus food, delivered to verified hubs</h1>
-      <p class="muted">Hotels, canteens and households list surplus food. Dispatch finds a courier, the courier runs a mandatory safety scan at the door, and a verified hub confirms receipt. Every handover goes into a tamper-evident record.</p></section>
+      <p class="muted">List surplus food. A courier collects it after a safety check. A verified hub confirms it arrived.</p></section>
     <div class="grid2">
       <section class="card"><div class="seg" role="tablist"><button role="tab" class="${registering ? '' : 'on'}" data-act="auth.tab" data-t="signin">Sign in</button>${cfg?.openRegistration === false ? '' : html`<button role="tab" class="${registering ? 'on' : ''}" data-act="auth.tab" data-t="register">Create account</button>`}</div>
         ${registering ? html`<form class="stack" data-form="register" style="margin-top:12px" autocomplete="on">
@@ -65,11 +66,11 @@ export function render() {
             <div id="autherr"></div>
             <button class="btn primary block" type="submit" data-act="auth.signin">Sign in</button></form>`}
       </section>
-      ${demo ? html`<section class="card soft"><h3>Try it as a demo persona</h3>
-        <p class="small muted">Demo mode: fictional businesses and people, a simulated clock and autopilot couriers and hubs. One click signs you in as that persona (password for all: <span class="mono">${cfg.demoPassword}</span>).</p>
-        ${['donor', 'courier', 'hub', 'ops'].map((r) => (byRole[r] ? html`<h4 style="margin:10px 0 4px">${ROLE_LABEL[r]}</h4><div class="row">${byRole[r].map((a) => html`<button class="btn sm" data-act="auth.demo" data-email="${a.email}">${a.name.replace(/ \(.*/, '')}</button>`)}</div>` : ''))}
-      </section>` : html`<section class="card soft"><h3>How it works</h3><ol class="small"><li><strong>Donors</strong> list surplus and accept a truthful declaration.</li><li><strong>Couriers</strong> accept offers and complete a five-step safety gate before taking custody.</li><li><strong>Hubs</strong> inspect on arrival and confirm with a one-time code.</li><li><strong>Ops</strong> reviews flagged cases and approves new couriers, hubs and kitchens.</li></ol>
-        ${banner('warn', 'The custody record is an evidence trail. It does not transfer legal liability.', 'Read this.')}</section>`}
+      ${demo ? html`<section class="card soft"><h3>Just looking?</h3>
+        <p class="small muted">Try the demo with made-up data. Pick a role; you can switch roles any time from the top bar.</p>
+        <div class="stack tight">${['donor', 'courier', 'hub', 'ops'].map((r) => (byRole[r] ? html`<button class="btn block" data-act="auth.demo" data-email="${byRole[r][0].email}"><strong>${ROLE_LABEL[r]}</strong> <span class="muted small">${ROLE_HINT[r]}</span></button>` : ''))}</div>
+        <p class="small muted" style="margin-top:8px">Demo accounts use the password <span class="mono">${cfg.demoPassword}</span>.</p>
+      </section>` : html`<section class="card soft"><h3>How it works</h3><ol class="small"><li><strong>Donors</strong> list surplus food.</li><li><strong>Couriers</strong> accept it and run a safety check before taking it.</li><li><strong>Hubs</strong> check it on arrival and confirm with a code.</li><li><strong>Ops</strong> approves new couriers, hubs and kitchens.</li></ol></section>`}
     </div></div>`;
 }
 

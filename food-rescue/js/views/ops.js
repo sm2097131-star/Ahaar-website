@@ -13,7 +13,9 @@ import { RISK_RULES_TABLE } from '../engine/risk.js';
 import { overview, ROUTE_TABLE, esgReport } from '../api.js';
 
 const ctx = () => ctxFor('ops');
-const TABS = [['live', 'Live'], ['queue', 'Queue & flags'], ['audit', 'Audit'], ['fleet', 'Fleet & donors'], ['assets', 'Hubs & containers'], ['accounts', 'Accounts'], ['policy', 'Policy'], ['econ', 'Economics'], ['api', 'API']];
+const MAIN_TABS = [['live', 'Live'], ['queue', 'To do'], ['audit', 'Audit'], ['fleet', 'People'], ['assets', 'Hubs'], ['accounts', 'Accounts']];
+const MORE_TABS = [['policy', 'Policy'], ['econ', 'Economics'], ['api', 'API']]; // reference material, tucked away
+const tabBtn = (tab, o) => ([k, t]) => html`<button role="tab" class="${tab === k ? 'on' : ''}" data-act="ops.tab" data-t="${k}">${t}${k === 'queue' && (o.openTickets + o.review) ? html` <span class="chip amber">${o.openTickets + o.review}</span>` : ''}</button>`;
 let users = null; // loaded from the server when the Accounts tab opens
 
 function live(s) {
@@ -141,7 +143,9 @@ function api() {
 export function render(s) {
   const tab = ui.tab.ops;
   const o = overview(s);
-  return html`<div class="stack"><div class="seg" style="flex-wrap:wrap" role="tablist">${TABS.map(([k, t]) => html`<button role="tab" class="${tab === k ? 'on' : ''}" data-act="ops.tab" data-t="${k}">${t}${k === 'queue' && (o.openTickets + o.review) ? html` <span class="chip amber">${o.openTickets + o.review}</span>` : ''}</button>`)}</div>
+  const inMore = MORE_TABS.some(([k]) => k === tab);
+  return html`<div class="stack"><div class="seg" style="flex-wrap:wrap" role="tablist">${MAIN_TABS.map(tabBtn(tab, o))}<button class="${inMore ? 'on' : ''}" data-act="ops.more" aria-expanded="${inMore || !!ui.opsMore}">More ${inMore || ui.opsMore ? '▴' : '▾'}</button></div>
+    ${inMore || ui.opsMore ? html`<div class="seg" style="flex-wrap:wrap" role="tablist">${MORE_TABS.map(tabBtn(tab, o))}</div>` : ''}
     ${tab === 'live' ? live(s) : tab === 'queue' ? queue(s) : tab === 'audit' ? audit(s) : tab === 'fleet' ? fleet(s) : tab === 'assets' ? assets(s) : tab === 'accounts' ? accounts(s) : tab === 'policy' ? policy(s) : tab === 'econ' ? econ(s) : api()}</div>`;
 }
 export const liveParts = (s) => (ui.tab.ops === 'live' ? { map: mapSvg(s, {}) } : {});
@@ -164,6 +168,7 @@ const loadUsers = async () => {
 const done = (r, okMsg) => toast(r.error ? r.error.message : okMsg, r.error ? 'bad' : 'good');
 
 registerActions({
+  'ops.more': () => { ui.opsMore = !ui.opsMore; saveUi(); refresh(); },
   'ops.tab': (el) => { ui.tab.ops = el.dataset.t; saveUi(); refresh(); fetchState(true); if (el.dataset.t === 'accounts') loadUsers(); },
   'ops.sel': (el) => { ui.opsListingId = el.dataset.id; saveUi(); refresh(); fetchState(true); },
   'ops.review': async (el) => done(await call(ctx(), `POST /ops/listings/${el.dataset.id}/review`, { decision: el.dataset.d, note: el.dataset.d === 'reject' ? 'Reliability or photo concerns' : '' }), 'Review recorded.'),

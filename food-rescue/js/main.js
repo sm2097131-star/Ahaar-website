@@ -61,11 +61,11 @@ function renderDock() {
   dock.hidden = false;
   const me = getMe();
   const c = ui.persona === 'courier' && me.role === 'courier' ? s.couriers[ui.courierId] : null;
-  const open = ui.dockOpen ?? !matchMedia('(max-width: 700px)').matches;
+  const open = ui.dockOpen ?? false; // collapsed by default: just play/pause and +5 min
   const clock = html`<span class="lab">Clock</span>
     <button class="btn" data-act="sim.toggle" aria-label="${s.clock.running ? 'Pause' : 'Play'}">${s.clock.running ? '⏸ Pause' : '▶ Play'}</button>
     <button class="btn" data-act="sim.step" data-m="5">+5 min</button>`;
-  const toggle = html`<button class="btn" data-act="dock.toggle" aria-expanded="${open}" aria-controls="dock">${open ? 'Hide controls ▾' : 'Simulation controls ▴'}</button>`;
+  const toggle = html`<button class="btn" data-act="dock.toggle" aria-expanded="${open}" aria-controls="dock">${open ? 'Hide ▾' : 'More controls ▴'}</button>`;
   dock.innerHTML = str(open ? html`<div class="dockin">${clock}
     <label>Speed <select data-chg="sim.speed" aria-label="Clock speed">${[[1, '×1 (real time)'], [5, '×5'], [10, '×10'], [60, '×60'], [300, '×300']].map(([v, t]) => html`<option value="${v}" ${s.clock.speed === v ? 'selected' : ''}>${t}</option>`)}</select></label>
     <button class="btn" data-act="sim.step" data-m="30">+30 min</button>
@@ -219,7 +219,7 @@ const simDo = async (path, body) => {
 
 registerActions({
   reload: () => location.reload(),
-  'dock.toggle': () => { ui.dockOpen = !(ui.dockOpen ?? !matchMedia('(max-width: 700px)').matches); saveUi(); renderDock(); },
+  'dock.toggle': () => { ui.dockOpen = !(ui.dockOpen ?? false); saveUi(); renderDock(); },
   nav: (el) => { if (location.hash.slice(1) === el.dataset.p) setPersona(el.dataset.p); else location.hash = el.dataset.p; },
   theme: () => {
     const root = document.documentElement;
