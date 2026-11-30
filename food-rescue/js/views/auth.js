@@ -70,6 +70,7 @@ export function render() {
         <p class="small muted">Try the demo with made-up data. Pick a role; you can switch roles any time from the top bar.</p>
         <div class="stack tight">${['donor', 'courier', 'hub', 'ops'].map((r) => (byRole[r] ? html`<button class="btn block" data-act="auth.demo" data-email="${byRole[r][0].email}"><strong>${ROLE_LABEL[r]}</strong> <span class="muted small">${ROLE_HINT[r]}</span></button>` : ''))}</div>
         <p class="small muted" style="margin-top:8px">Demo accounts use the password <span class="mono">${cfg.demoPassword}</span>.</p>
+        ${cfg.local ? html`<p class="small muted">This copy runs entirely in your browser. Nothing is sent to a server, and your data stays on this device.</p>` : ''}
       </section>` : html`<section class="card soft"><h3>How it works</h3><ol class="small"><li><strong>Donors</strong> list surplus food.</li><li><strong>Couriers</strong> accept it and run a safety check before taking it.</li><li><strong>Hubs</strong> check it on arrival and confirm with a code.</li><li><strong>Ops</strong> approves new couriers, hubs and kitchens.</li></ol></section>`}
     </div></div>`;
 }

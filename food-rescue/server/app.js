@@ -9,7 +9,7 @@ import {
 } from './auth.js';
 import { Store } from './db.js';
 import { Runtime } from './runtime.js';
-import { buildSnapshot } from './scope.js';
+import { buildSnapshot, scrub } from '../js/scope.js';
 import { request as engine } from '../js/api.js';
 import { ApiError, AS } from '../js/engine/statemachine.js';
 import * as Acc from '../js/engine/accounts.js';
@@ -25,15 +25,6 @@ const COLLECTION = { donor: 'donors', courier: 'couriers', hub: 'hubs' };
 // POST routes that only compute (dry-run triage, chain verification): no revision bump, no snapshot.
 const READ_ONLY_POSTS = /^\/(donor\/listings\/preview|ops\/audit\/verify)$/;
 const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actorId, demo: !!u.demo });
-
-// Never let engine objects leak server-only material into an API response.
-function scrub(data) {
-  return JSON.parse(JSON.stringify(data ?? null, (k, v) => {
-    if (k === 'secret' || k === 'otpCommit') return undefined;
-    if (k === 'hubOtp' && v && typeof v === 'object' && 'hash' in v) return { issuedAt: v.issuedAt, attempts: v.attempts };
-    return v;
-  }));
-}
 
 export function createApp({ cfg, store, rt, log = console }) {
   const limiter = new RateLimiter();

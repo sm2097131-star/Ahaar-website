@@ -11,6 +11,6 @@
     "start": "node server/index.js",
     "start:live": "node server/index.js --live",
     "dev": "node --watch server/index.js",
-    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs"
+    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs tests/local-backend.test.mjs"
   }
 }

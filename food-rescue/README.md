@@ -11,7 +11,7 @@ Needs Node.js 22.13 or newer. No `npm install`: the server has no dependencies (
 ```bash
 npm start                 # demo mode on http://localhost:5173
 npm run start:live        # live mode (see below)
-npm test                  # engine suite + 11 end-to-end server tests
+npm test                  # engine suite, end-to-end server tests, in-browser backend tests
 ```
 
 Flags and environment variables:
@@ -35,6 +35,13 @@ Run it behind HTTPS (Caddy, nginx, a platform proxy) for any real use, with `AHA
 **Demo mode** (default). Seeded fictional data, a simulated clock you can speed up, autopilot couriers and hubs, one-click demo personas, scenario buttons and a tamper demo. Every demo account has the password `demo1234`; the sign-in page lists them. Real people can still register and use the app next to the demo data. A person who is actively using a courier or hub screen takes that actor over from the autopilot.
 
 **Live mode**. No fictional data, no demo accounts, no simulation endpoints. The engine clock is wall time. Couriers' positions come from their phones' GPS. Donors, couriers and hubs register themselves, and ops approves them. Before the first pickup, replace the two placeholder diversion partners (`POST /api/ops/partners`) and set your organisation details.
+
+## Hosting: Node server or static files
+
+* **Node host (Render, Railway, Fly.io, a VPS)**: runs `server/index.js`. This is the real backend: shared state for all visitors, accounts in SQLite, a server-side clock. `render.yaml` is a ready blueprint. The state lives in one process's memory and one SQLite file, so it needs a host with a persistent process and disk.
+* **Static host (Vercel, Netlify, GitHub Pages)**: serve the `food-rescue/` folder as-is (`vercel.json` is included). With no `/api` present, the page loads `js/local-backend.js`, an in-browser copy of the backend: same engine, same role-scoped state, with the data and accounts kept in that browser's localStorage. Everything works as a demo, but nothing is shared between visitors and nothing is sent to a server. Vercel cannot run the Node server itself (functions are short-lived and have no persistent disk).
+
+The page picks automatically: if `/api/health` answers, it uses the server; if the host replies but has no API, it uses the in-browser backend.
 
 ## Accounts and approvals
 

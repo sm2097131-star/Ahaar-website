@@ -4,6 +4,7 @@ import { BRAND } from './config.js';
 import {
   getState, getMe, getConfig, isDemo, isOffline, subscribe, advance, refresh, sim, demoLogin, logout, loadConfig, loadMe, startPolling, fetchState,
 } from './store.js';
+import { detectBackend } from './net.js';
 import { ui, saveUi, setPath } from './ui/state.js';
 import { actions, registerActions, toast } from './ui/dom.js';
 import * as auth from './views/auth.js';
@@ -138,9 +139,24 @@ function updateLive() {
 }
 
 const dockFocused = () => { const ae = document.activeElement; return ae && $('#dock').contains(ae) && ae.tagName === 'SELECT'; };
+// Render on the next frame, or after 100 ms if frames are not being produced (a background tab pauses requestAnimationFrame).
+let renderTimer = 0;
+let renderQueued = false;
 function scheduleRender() {
-  cancelAnimationFrame(raf);
-  raf = requestAnimationFrame(() => { renderTop(); if (!dockFocused()) renderDock(); renderView(); updateLive(); });
+  if (renderQueued) return;
+  renderQueued = true;
+  const run = () => {
+    if (!renderQueued) return;
+    renderQueued = false;
+    cancelAnimationFrame(raf);
+    clearTimeout(renderTimer);
+    renderTop();
+    if (!dockFocused()) renderDock();
+    renderView();
+    updateLive();
+  };
+  raf = requestAnimationFrame(run);
+  renderTimer = setTimeout(run, 100);
 }
 
 subscribe((kind) => {
@@ -254,6 +270,7 @@ registerActions({
 async function boot() {
   if (ui.theme) document.documentElement.dataset.theme = ui.theme;
   viewEl.innerHTML = '<div class="empty">Loading…</div>';
+  await detectBackend();
   const cfg = await loadConfig();
   if (!cfg) {
     viewEl.innerHTML = '<div class="banner bad" role="alert"><strong>Cannot reach the server.</strong> Start it with <code>npm start</code> and reload.</div>';

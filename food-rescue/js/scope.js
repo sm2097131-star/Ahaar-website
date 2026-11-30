@@ -1,10 +1,19 @@
 // Builds the JSON the browser receives: the engine state, cut down to what one signed-in user may see.
 // The shapes match the full engine state, so the existing screens read it unchanged. Secrets (donor / hub keys that
 // derive OTPs and QR tokens), password material, other people's private records and photo bytes are never included.
-import { AS, LS } from '../js/engine/statemachine.js';
-import { forListing } from '../js/engine/audit.js';
-import { activeAssignment, donorOtp } from '../js/engine/dispatch.js';
-import { hubToken, otp4 } from '../js/util.js';
+import { AS, LS } from './engine/statemachine.js';
+import { forListing } from './engine/audit.js';
+import { activeAssignment, donorOtp } from './engine/dispatch.js';
+import { hubToken, otp4 } from './util.js';
+
+// Never let engine objects leak server-only material into an API response.
+export function scrub(data) {
+  return JSON.parse(JSON.stringify(data ?? null, (k, v) => {
+    if (k === 'secret' || k === 'otpCommit') return undefined;
+    if (k === 'hubOtp' && v && typeof v === 'object' && 'hash' in v) return { issuedAt: v.issuedAt, attempts: v.attempts };
+    return v;
+  }));
+}
 
 const LIST_CAP = 150;
 const ASSIGN_CAP = 150;
