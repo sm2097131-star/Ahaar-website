@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "Donor",
+  "title": "Donor",
+  "description": "A food source. Tier 1 = licensed commercial kitchens (cooked + packaged). Tier 2 = households / small unlicensed firms (sealed packaged only).",
+  "type": "object",
+  "required": [
+    "id",
+    "code",
+    "name",
+    "type",
+    "tier",
+    "locality",
+    "address",
+    "loc",
+    "status",
+    "strikes",
+    "fssai",
+    "reliability",
+    "templates"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "code": {
+      "type": "string",
+      "description": "short code used in lot numbers"
+    },
+    "name": {
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "banquet",
+        "hostel_mess",
+        "corporate_canteen",
+        "shop",
+        "household",
+        "small_firm",
+        "hotel",
+        "restaurant",
+        "caterer"
+      ]
+    },
+    "tier": {
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "locality": {
+      "type": "string"
+    },
+    "address": {
+      "type": "string"
+    },
+    "loc": {
+      "type": "object",
+      "required": [
+        "lat",
+        "lng"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "active",
+        "suspended",
+        "blacklisted"
+      ]
+    },
+    "strikes": {
+      "type": "integer"
+    },
+    "fssai": {
+      "type": "object",
+      "required": [
+        "valid"
+      ],
+      "properties": {
+        "licenceNo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "type": "string"
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "supervisor": {
+          "type": "boolean"
+        },
+        "hygieneRating": {
+          "type": "integer"
+        }
+      }
+    },
+    "reliability": {
+      "type": "object",
+      "required": [
+        "score",
+        "triage",
+        "inspections"
+      ],
+      "properties": {
+        "score": {
+          "type": "number"
+        },
+        "questionnaireCompleteness": {
+          "type": "number"
+        },
+        "triage": {
+          "type": "object",
+          "required": [
+            "passed",
+            "total"
+          ],
+          "properties": {
+            "passed": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            }
+          }
+        },
+        "inspections": {
+          "type": "object",
+          "required": [
+            "pass",
+            "fail"
+          ],
+          "properties": {
+            "pass": {
+              "type": "integer"
+            },
+            "fail": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "templates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "category"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "vegStatus": {
+            "enum": [
+              "veg",
+              "nonveg",
+              "egg",
+              "na"
+            ]
+          },
+          "holding": {
+            "enum": [
+              "hot_held",
+              "chilled",
+              "ambient"
+            ]
+          }
+        }
+      }
+    },
+    "recurring": {
+      "type": "array"
+    },
+    "secret": {
+      "type": "string",
+      "description": "server-only: derives handover OTPs"
+    }
+  }
+}

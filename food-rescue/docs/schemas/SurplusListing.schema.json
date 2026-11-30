@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "SurplusListing",
+  "title": "SurplusListing",
+  "description": "One donation. Created with a truthful-declaration attestation (not a waiver), triaged by rules (+AI for Tier 2), then dispatched.",
+  "type": "object",
+  "required": [
+    "id",
+    "donorId",
+    "tier",
+    "status",
+    "statusHistory",
+    "createdAt",
+    "pickupBy",
+    "category",
+    "title",
+    "portions",
+    "qtyKg",
+    "flags",
+    "prep",
+    "container",
+    "attestation",
+    "triage",
+    "declinedBy",
+    "offerCount",
+    "reassignCount",
+    "lotNo"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "donorId": {
+      "type": "string"
+    },
+    "tier": {
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "status": {
+      "enum": [
+        "DRAFT",
+        "TRIAGE_REJECTED",
+        "PENDING_REVIEW",
+        "QUEUED",
+        "OFFERED",
+        "ASSIGNED",
+        "EN_ROUTE_PICKUP",
+        "AT_PICKUP",
+        "IN_TRANSIT",
+        "AT_HUB",
+        "DELIVERED",
+        "CLOSED",
+        "ABORTED_DIVERTED",
+        "EXPIRED",
+        "CANCELLED"
+      ]
+    },
+    "statusHistory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "at"
+        ]
+      }
+    },
+    "createdAt": {
+      "type": "number"
+    },
+    "pickupBy": {
+      "type": "number"
+    },
+    "category": {
+      "enum": [
+        "packaged_sealed",
+        "dry_staples",
+        "bakery_packaged",
+        "wrapped_snacks",
+        "produce_whole",
+        "roti_dry",
+        "rice_dish",
+        "dal_curry",
+        "dairy_sweet",
+        "egg_meat_fish",
+        "cold_only"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "portions": {
+      "type": "integer"
+    },
+    "qtyKg": {
+      "type": "number"
+    },
+    "vegStatus": {
+      "enum": [
+        "veg",
+        "nonveg",
+        "egg",
+        "na",
+        null
+      ]
+    },
+    "allergens": {
+      "type": "array"
+    },
+    "ingredients": {
+      "type": [
+        "array",
+        "string"
+      ]
+    },
+    "flags": {
+      "type": "object",
+      "description": "donor-declared refusals: plateLeftover, buffetTray, rawEggMayo, reheatedBefore"
+    },
+    "prep": {
+      "type": "object",
+      "required": [
+        "holding"
+      ],
+      "properties": {
+        "cookedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "holding": {
+          "enum": [
+            "hot_held",
+            "chilled",
+            "ambient"
+          ]
+        },
+        "dzStartedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "coolingLogOk": {
+          "type": "boolean"
+        },
+        "donorProbeC": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sealIntact": {
+          "type": "boolean"
+        },
+        "labelIntact": {
+          "type": "boolean"
+        },
+        "useBy": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sourceFssaiNo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "container": {
+      "type": "object",
+      "required": [
+        "mode",
+        "containerIds"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "platform",
+            "own_certified",
+            "none"
+          ]
+        },
+        "containerIds": {
+          "type": "array"
+        }
+      }
+    },
+    "attestation": {
+      "type": "object",
+      "required": [
+        "at",
+        "byDonorId",
+        "version",
+        "textHash"
+      ],
+      "properties": {
+        "at": {
+          "type": "number"
+        },
+        "byDonorId": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "textHash": {
+          "type": "string"
+        }
+      }
+    },
+    "triage": {
+      "type": "object",
+      "required": [
+        "verdict",
+        "risk",
+        "reasons",
+        "conditions",
+        "clock",
+        "requirements"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": [
+            "accept",
+            "accept_conditions",
+            "review",
+            "reject"
+          ]
+        },
+        "risk": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "level",
+              "text"
+            ]
+          }
+        },
+        "conditions": {
+          "type": "array"
+        },
+        "clock": {
+          "type": "object",
+          "required": [
+            "kind",
+            "safeUntil",
+            "deliverBy"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "hot",
+                "cold",
+                "warm",
+                "ambient_medium",
+                "none",
+                "unknown"
+              ]
+            },
+            "safeUntil": {
+              "type": "number"
+            },
+            "deliverBy": {
+              "type": "number"
+            }
+          }
+        },
+        "requirements": {
+          "type": "object",
+          "required": [
+            "courierClass",
+            "needsThermometer"
+          ],
+          "properties": {
+            "courierClass": {
+              "enum": [
+                "any",
+                "kit",
+                "paid_or_ngo"
+              ]
+            }
+          }
+        },
+        "ai": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "declinedBy": {
+      "type": "array"
+    },
+    "offerCount": {
+      "type": "integer"
+    },
+    "reassignCount": {
+      "type": "integer"
+    },
+    "activeAssignmentId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "currentHubId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "lotNo": {
+      "type": "string"
+    },
+    "scheduleII": {
+      "type": "object",
+      "properties": {
+        "lockedAt": {
+          "type": "number"
+        },
+        "lockedHash": {
+          "type": "string"
+        }
+      }
+    },
+    "diversion": {
+      "type": "object",
+      "properties": {
+        "partnerId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

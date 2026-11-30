@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "SafetyAuditLog",
+  "title": "SafetyAuditLog entry",
+  "description": "Append-only, hash-chained. hash = SHA-256(prevHash + canonicalJSON(entry without hash)). Edit or delete any entry and every later hash fails verification. Store in a WORM/append-only table and anchor the head hash externally (e.g. daily).",
+  "type": "object",
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "actor",
+    "data",
+    "prevHash",
+    "hash"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ts": {
+      "type": "number"
+    },
+    "type": {
+      "type": "string",
+      "description": "e.g. LISTING_CREATED, DECLARATION_ATTESTED, TRIAGE_RESULT, OFFER_SENT, OFFER_TIMEOUT, OFFER_ACCEPTED, COURIER_DEPARTED, COURIER_AT_PICKUP, SAFETY_GATE_STEP, CUSTODY_TRANSFERRED, HUB_CHECKIN, HUB_INSPECTION_ACCEPTED, HUB_OTP_ISSUED, DELIVERED"
+    },
+    "actor": {
+      "type": "object",
+      "required": [
+        "role",
+        "id"
+      ],
+      "properties": {
+        "role": {
+          "enum": [
+            "donor",
+            "courier",
+            "hub",
+            "ops",
+            "system"
+          ]
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "listingId": {
+      "type": "string"
+    },
+    "assignmentId": {
+      "type": "string"
+    },
+    "geo": {
+      "type": "object",
+      "required": [
+        "lat",
+        "lng"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      }
+    },
+    "offline": {
+      "type": "boolean",
+      "description": "captured offline, applied on sync"
+    },
+    "data": {
+      "type": "object"
+    },
+    "prevHash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "hash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+    }
+  }
+}

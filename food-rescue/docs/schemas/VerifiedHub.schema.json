@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "VerifiedHub",
+  "title": "VerifiedHub",
+  "description": "A pre-verified drop-off point. Proof of delivery is at hub level only: geofence + rotating QR + hub OTP + sealed-container photo. No beneficiary data exists in the model.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "type",
+    "locality",
+    "loc",
+    "geofenceM",
+    "status",
+    "acceptRate",
+    "capacity",
+    "caps",
+    "registration",
+    "stats"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "night_shelter",
+        "ngo_kitchen",
+        "childcare_institution",
+        "hospital_kitchen",
+        "community_fridge"
+      ]
+    },
+    "locality": {
+      "type": "string"
+    },
+    "loc": {
+      "type": "object",
+      "required": [
+        "lat",
+        "lng"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      }
+    },
+    "geofenceM": {
+      "type": "number"
+    },
+    "status": {
+      "enum": [
+        "open",
+        "full",
+        "closed"
+      ]
+    },
+    "acceptRate": {
+      "type": "number"
+    },
+    "capacity": {
+      "type": "object",
+      "required": [
+        "portionsPerDay",
+        "used"
+      ],
+      "properties": {
+        "portionsPerDay": {
+          "type": "integer"
+        },
+        "used": {
+          "type": "integer"
+        }
+      }
+    },
+    "caps": {
+      "type": "object",
+      "required": [
+        "acceptsCooked",
+        "canReheat",
+        "coldRoom",
+        "sealedOnly",
+        "diet"
+      ],
+      "properties": {
+        "acceptsCooked": {
+          "type": "boolean"
+        },
+        "canReheat": {
+          "type": "boolean"
+        },
+        "coldRoom": {
+          "type": "boolean"
+        },
+        "sealedOnly": {
+          "type": "boolean"
+        },
+        "diet": {
+          "type": "array"
+        }
+      }
+    },
+    "registration": {
+      "type": "object",
+      "required": [
+        "ngoDarpanId",
+        "twelveA",
+        "fssaiReg",
+        "siteVisit",
+        "verified"
+      ],
+      "properties": {
+        "ngoDarpanId": {
+          "type": "string"
+        },
+        "twelveA": {
+          "type": "boolean"
+        },
+        "eightyG": {
+          "type": "boolean"
+        },
+        "fssaiReg": {
+          "type": "string"
+        },
+        "siteVisit": {
+          "type": "string"
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": [
+        "servedTotal",
+        "coldChainLog"
+      ]
+    },
+    "secret": {
+      "type": "string",
+      "description": "server-only: seeds the rotating QR"
+    }
+  }
+}

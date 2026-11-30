@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Engine tests</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; max-width: 980px; color: #1a1a1a; background: #fff; }
+    @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
+    h1 { font-size: 20px; }
+    .sum { font-weight: 600; padding: 8px 12px; border-radius: 8px; display: inline-block; }
+    .sum.ok { background: #d9f2e1; color: #0b5a2b; } .sum.bad { background: #fbd9d9; color: #7a1010; }
+    .row { padding: 3px 0; border-bottom: 1px solid #8884; } .pass { color: #1b7a3e; } .fail { color: #b3261e; font-weight: 600; }
+    pre { white-space: pre-wrap; background: #8882; padding: 8px; border-radius: 6px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Ahaar engine tests</h1>
+  <div id="sum" class="sum">running...</div>
+  <div id="out"></div>
+  <script type="module" src="./engine.test.js"></script>
+</body>
+</html>

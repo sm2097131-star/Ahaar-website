@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ContainerAsset",
+  "title": "ContainerAsset",
+  "description": "Returnable, food-grade, QR-tracked container. Lifecycle: clean_with_donor -> filled_at_donor -> in_transit (sealed) -> at_hub_full -> needs_wash -> clean_at_hub -> clean_with_donor.",
+  "type": "object",
+  "required": [
+    "id",
+    "kind",
+    "capacityKg",
+    "qrPayload",
+    "state",
+    "holder",
+    "depositInr",
+    "cycles",
+    "history"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "gastronorm_pan",
+        "thermal_tote"
+      ]
+    },
+    "capacityKg": {
+      "type": "number"
+    },
+    "qrPayload": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "clean_with_donor",
+        "filled_at_donor",
+        "in_transit",
+        "at_hub_full",
+        "needs_wash",
+        "clean_at_hub",
+        "lost"
+      ]
+    },
+    "holder": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "donor",
+            "courier",
+            "hub"
+          ]
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "depositInr": {
+      "type": "number"
+    },
+    "cycles": {
+      "type": "integer"
+    },
+    "lastWash": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "number"
+        },
+        "by": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        }
+      }
+    },
+    "sealNo": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "listingId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "history": {
+      "type": "array"
+    }
+  }
+}

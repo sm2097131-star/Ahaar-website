@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "CourierAssignment",
+  "title": "CourierAssignment",
+  "description": "One offer/attempt. A listing can have several (re-assignment). Holds the 5-step gate progress, custody, hub check-in and payout state.",
+  "type": "object",
+  "required": [
+    "id",
+    "listingId",
+    "courierId",
+    "state",
+    "offeredAt",
+    "expiresAt",
+    "hubId",
+    "payout",
+    "gate",
+    "otp"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "listingId": {
+      "type": "string"
+    },
+    "courierId": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "OFFERED",
+        "ACCEPTED",
+        "EN_ROUTE",
+        "AT_PICKUP",
+        "IN_TRANSIT",
+        "AT_HUB",
+        "DELIVERED",
+        "DECLINED",
+        "EXPIRED",
+        "SUPERSEDED",
+        "FAILED"
+      ]
+    },
+    "offeredAt": {
+      "type": "number"
+    },
+    "expiresAt": {
+      "type": "number"
+    },
+    "acceptedAt": {
+      "type": "number"
+    },
+    "hubId": {
+      "type": "string"
+    },
+    "pickupEtaMin": {
+      "type": "number"
+    },
+    "totalEtaMin": {
+      "type": "number"
+    },
+    "payout": {
+      "type": "object",
+      "required": [
+        "kind",
+        "amount",
+        "status"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "inr",
+            "credits"
+          ]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "locked",
+            "pending_checks",
+            "released",
+            "frozen"
+          ]
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": [
+        "done",
+        "mismatches"
+      ],
+      "properties": {
+        "done": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "mismatches": {
+          "type": "integer"
+        },
+        "step3": {
+          "type": "object",
+          "description": "tempC, evaluation, photoId, instrument"
+        }
+      }
+    },
+    "otp": {
+      "type": "object",
+      "required": [
+        "attempts"
+      ],
+      "properties": {
+        "attempts": {
+          "type": "integer"
+        },
+        "locked": {
+          "type": "boolean"
+        }
+      }
+    },
+    "custody": {
+      "type": "object",
+      "properties": {
+        "transferredAt": {
+          "type": "number"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "stickerId": {
+          "type": "string"
+        },
+        "provisional": {
+          "type": "boolean"
+        }
+      }
+    },
+    "pickupTempC": {
+      "type": "number"
+    },
+    "hubCheckin": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "geofenceOk": {
+          "type": "boolean"
+        },
+        "qrOk": {
+          "type": "boolean"
+        }
+      }
+    },
+    "hubInspection": {
+      "type": "object",
+      "properties": {
+        "sealOk": {
+          "type": "boolean"
+        },
+        "accept": {
+          "type": "boolean"
+        }
+      }
+    },
+    "hubReceipt": {
+      "type": "object",
+      "properties": {
+        "otpOk": {
+          "type": "boolean"
+        },
+        "photoId": {
+          "type": "string"
+        }
+      }
+    },
+    "divertTo": {
+      "type": "string"
+    }
+  }
+}
