@@ -12,6 +12,7 @@ import * as Acc from './engine/accounts.js';
 import { hubSetStatus } from './engine/workflow.js';
 import { sha256, MIN } from './util.js';
 import { BRAND, CITY } from './config.js';
+import { checkPassword } from './passwords.js';
 
 const KEY = 'ahaar.local.v1';
 const SESSION_KEY = 'ahaar.local.session';
@@ -126,7 +127,6 @@ const normEmail = (e) => {
   const v = String(e ?? '').trim().toLowerCase();
   return v.length <= 254 && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(v) && v.includes('.', v.indexOf('@')) ? v : null;
 };
-const checkPassword = (pw) => (typeof pw !== 'string' ? 'Password is required.' : pw.length < 8 ? 'Use at least 8 characters.' : pw.length > 128 ? 'Password is too long (128 characters max).' : null);
 const hashPw = (salt, pw) => sha256(`${salt}:${pw}`);
 const passwordOk = (u, pw) => (u.demo ? pw === DEMO_PASSWORD : u.pw === hashPw(u.salt, pw));
 
@@ -193,10 +193,14 @@ async function route(method, fullPath, body) {
   const is = (m, p) => method === m && path === p;
 
   // --- public ---
+  if (is('GET', '/stats')) {
+    const s = state;
+    return ok({ meals: s.stats.mealsTotal, kg: Math.round(s.stats.kgTotal), rescues: s.stats.rescues, donors: Object.keys(s.donors).length, couriers: Object.values(s.couriers).filter((c) => !c.virtual && c.class !== 'aggregator' && c.trainingDone).length, hubs: Object.values(s.hubs).filter((h) => h.registration.verified).length });
+  }
   if (is('GET', '/health')) return ok({ mode: 'demo', local: true });
   if (is('GET', '/config')) {
     return ok({
-      mode: 'demo', local: true, brand: BRAND, city: CITY, openRegistration: true, demoPassword: DEMO_PASSWORD,
+      mode: 'demo', local: true, brand: BRAND, city: CITY, openRegistration: true, demoPassword: DEMO_PASSWORD, operatorName: null, contactEmail: null, legalReviewed: false, photoKeepDays: 90,
       demoAccounts: users.filter((u) => u.demo && !u.disabled).map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actorId })),
       scenarios: SCENARIOS.map(({ id, title, blurb }) => ({ id, title, blurb })),
     });
@@ -220,7 +224,7 @@ async function route(method, fullPath, body) {
     if (!['donor', 'courier', 'hub'].includes(role)) throw new HttpErr(400, 'BAD_ROLE', 'Choose donor, courier or hub.');
     const email = normEmail(body.email);
     if (!email) throw new HttpErr(400, 'BAD_EMAIL', 'Enter a valid email address.');
-    const pwErr = checkPassword(body.password);
+    const pwErr = checkPassword(body.password, { email, name: body.name });
     if (pwErr) throw new HttpErr(400, 'BAD_PASSWORD', pwErr);
     if (users.some((x) => x.email === email)) throw new HttpErr(409, 'EMAIL_TAKEN', 'An account with this email already exists. Sign in instead.');
     let ent;
@@ -246,7 +250,7 @@ async function route(method, fullPath, body) {
     need();
     if (user.demo) throw new HttpErr(403, 'DEMO_ACCOUNT', 'Demo accounts keep their published password.');
     if (!passwordOk(user, String(body.current ?? ''))) throw new HttpErr(401, 'BAD_CREDENTIALS', 'Current password is wrong.');
-    const err = checkPassword(body.next);
+    const err = checkPassword(body.next, { email: user.email, name: user.name });
     if (err) throw new HttpErr(400, 'BAD_PASSWORD', err);
     user.salt = randomSecret();
     user.pw = hashPw(user.salt, body.next);

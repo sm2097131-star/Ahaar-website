@@ -3,8 +3,8 @@
 //   state_snapshots    the engine's JSON state (single row, replaced on each save)
 //   audit_log          append-only mirror of the hash-chained safety audit log (never updated, only inserted)
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -49,6 +49,19 @@ CREATE TABLE IF NOT EXISTS audit_log (
   json       TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS audit_listing ON audit_log (listing_id);
+
+-- evidence photos taken with the in-app camera (the engine keeps only the id and hash)
+CREATE TABLE IF NOT EXISTS photos (
+  id         TEXT    PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  kind       TEXT    NOT NULL,
+  mime       TEXT    NOT NULL,
+  size       INTEGER NOT NULL,
+  sha256     TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  bytes      BLOB    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS photos_created ON photos (created_at);
 `;
 
 export class Store {
@@ -86,6 +99,24 @@ export class Store {
   clearState() {
     this.stmt('DELETE FROM state_snapshots').run();
     this.stmt('DELETE FROM audit_log').run();
+    this.stmt('DELETE FROM photos').run();
+  }
+
+  // ----- evidence photos -----
+  addPhoto({ id, userId, kind, mime, bytes, sha256 }) {
+    this.stmt('INSERT INTO photos (id, user_id, kind, mime, size, sha256, created_at, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, userId, kind, mime, bytes.length, sha256, Date.now(), bytes);
+  }
+  photoMeta(id) {
+    return this.stmt('SELECT id, user_id, kind, mime, size, sha256, created_at FROM photos WHERE id = ?').get(id) || null;
+  }
+  photoBytes(id) {
+    return this.stmt('SELECT bytes FROM photos WHERE id = ?').get(id)?.bytes || null;
+  }
+  countPhotos() {
+    return this.stmt('SELECT COUNT(*) AS n FROM photos').get().n;
+  }
+  purgePhotos(olderThanMs) {
+    return Number(this.stmt('DELETE FROM photos WHERE created_at < ?').run(olderThanMs).changes);
   }
 
   // ----- append-only audit mirror -----
@@ -145,9 +176,14 @@ export class Store {
   }
 
   // ----- sessions -----
-  createSession(tokenHash, userId, ttlMs, ip, ua) {
+  // At most `keep` live sessions per person: signing in on an 11th device quietly retires the oldest one.
+  createSession(tokenHash, userId, ttlMs, ip, ua, keep = 10) {
     const now = Date.now();
     this.stmt('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)').run(tokenHash, userId, now, now + ttlMs, now, ip ?? null, (ua ?? '').slice(0, 200));
+    this.stmt('DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)').run(userId, userId, keep);
+  }
+  countSessions() {
+    return this.stmt('SELECT COUNT(*) AS n FROM sessions WHERE expires_at >= ?').get(Date.now()).n;
   }
   sessionByHash(tokenHash) {
     return this.stmt('SELECT * FROM sessions WHERE token_hash = ?').get(tokenHash) || null;
@@ -163,6 +199,23 @@ export class Store {
   }
   purgeExpiredSessions() {
     this.stmt('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  }
+
+  // Cheap liveness probe for the health endpoint.
+  ping() {
+    return this.stmt('SELECT 1 AS ok').get().ok === 1;
+  }
+
+  // Consistent copy of the whole database (users, sessions, state, audit mirror) into `dir`, newest `keep` files retained.
+  // VACUUM INTO writes a single self-contained file, so there is no -wal/-shm to remember when restoring.
+  backupTo(dir, { prefix = 'ahaar', keep = 24, label = '' } = {}) {
+    mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const file = join(dir, `${prefix}-${stamp}${label ? '-' + label.replace(/[^\w-]/g, '') : ''}.db`);
+    this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    const mine = readdirSync(dir).filter((f) => f.startsWith(prefix + '-') && f.endsWith('.db')).sort();
+    for (const old of mine.slice(0, Math.max(0, mine.length - keep))) rmSync(join(dir, old), { force: true });
+    return { file, bytes: statSync(file).size, kept: Math.min(mine.length, keep) };
   }
 
   close() {

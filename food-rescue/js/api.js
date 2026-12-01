@@ -126,10 +126,13 @@ route('GET /ops/audit', ['ops'], 'Hash-chained safety audit log (one listing, or
 route('POST /ops/audit/verify', ['ops'], 'Verify the audit hash chain', ({ s }) => verifyChain(s.audit));
 route('POST /ops/listings/:id/review', ['ops'], 'Human review of a Tier 2 listing', ({ s, now, params, body }) => W.reviewListing(s, params.id, body.decision, 'ops', body.note, now));
 route('POST /ops/couriers/:id/ban', ['ops'], 'Ban or unban a courier', ({ s, now, params, body }) => W.banCourier(s, params.id, body.ban !== false, 'ops', now));
-route('POST /ops/couriers/:id/approve', ['ops'], 'Approve (or revoke) a self-registered courier after the hygiene module', ({ s, now, params, body }) => Acc.approveCourier(s, params.id, body.approve !== false, 'ops', now));
+route('POST /ops/couriers/:id/approve', ['ops'], 'Approve (or revoke) a self-registered courier after the hygiene module', ({ s, now, params, body }) => Acc.approveCourier(s, params.id, body.approve !== false, 'ops', now, body.class));
 route('POST /ops/hubs/:id/verify', ['ops'], 'Verify (or revoke) a hub after registrations check and site visit', ({ s, now, params, body }) => Acc.verifyHub(s, params.id, body.verified !== false, 'ops', now, body.siteVisit));
 route('POST /ops/donors/:id/tier', ['ops'], 'Set a donor to Tier 1 (licensed kitchen, FSSAI licence number) or back to Tier 2', ({ s, now, params, body }) => Acc.setDonorTier(s, params.id, body, 'ops', now));
 route('POST /ops/partners', ['ops'], 'Add a composting / biogas diversion partner', ({ s, now, body }) => Acc.addPartner(s, body, 'ops', now), 201);
+route('POST /ops/partners/:id/delete', ['ops'], 'Remove a diversion partner (at least one must remain)', ({ s, now, params }) => Acc.removePartner(s, params.id, 'ops', now));
+route('POST /ops/containers/issue', ['ops'], 'Issue returnable containers to a donor', ({ s, now, body }) => Acc.issueContainers(s, body, 'ops', now), 201);
+route('POST /ops/org', ['ops'], 'Set the registered organisation name and address printed on the records', ({ s, now, body }) => Acc.setOrg(s, body, 'ops', now));
 route('POST /ops/tickets/:id/resolve', ['ops'], 'Resolve a ticket', ({ s, now, params, body }) => W.resolveTicket(s, params.id, body.resolution, 'ops', now));
 route('POST /ops/containers/:id/:action', ['ops'], 'Container actions: return_to_donor, lost', ({ s, now, params, body }) => W.containerAction(s, params.id, params.action, body, 'ops:ops', now));
 route('GET /ops/reports/schedule-ii', ['ops'], 'Schedule-II records (CSV text)', ({ s }) => scheduleIICsv(Object.values(s.listings).filter((l) => l.scheduleII?.lockedAt).map((l) => buildScheduleII(s, l, s.assignments[l.activeAssignmentId] || Object.values(s.assignments).find((a) => a.listingId === l.id && a.custody), s.hubs[l.currentHubId]))));

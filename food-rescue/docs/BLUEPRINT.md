@@ -271,6 +271,11 @@ All routes require a role-scoped session. Ownership is enforced server-side (a d
 | `POST /ops/hubs/:id/verify` | ops | Verify (or revoke) a hub after registrations check and site visit |
 | `POST /ops/donors/:id/tier` | ops | Set a donor to Tier 1 (licensed kitchen, FSSAI licence number) or back to Tier 2 |
 | `POST /ops/partners` | ops | Add a composting / biogas diversion partner |
+| `POST /ops/partners/:id/delete` | ops | Remove a diversion partner (at least one must remain) |
+| `POST /ops/org` | ops | Set the registered organisation name and address printed on the records |
+| `POST /ops/containers/issue` | ops | Issue returnable containers to a donor |
+| `POST /photos` | courier, hub | Upload an in-app camera photo (JPEG); the server stamps and hashes it |
+| `GET /photos/:id` | ops, the person who took it | Read a stored evidence photo |
 | `POST /ops/tickets/:id/resolve` | ops | Resolve a ticket |
 | `POST /ops/containers/:id/:action` | ops | Container actions: return_to_donor, lost |
 | `GET /ops/reports/schedule-ii` | ops | Schedule-II records (CSV text) |

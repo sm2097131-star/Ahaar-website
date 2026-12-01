@@ -1,0 +1,24 @@
+# Free demo on Render: seeded fictional data, a simulated clock, demo accounts (password demo1234).
+# The free plan has no disk and sleeps after about 15 minutes idle, so data resets whenever the service restarts.
+# In the Render dashboard choose New -> Blueprint, and set "Blueprint file path" to render-demo.yaml.
+services:
+  - type: web
+    name: ahaar-demo
+    runtime: node
+    plan: free
+    rootDir: food-rescue
+    buildCommand: npm install --no-audit --no-fund
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: AHAAR_MODE
+        value: demo
+      - key: AHAAR_SECURE_COOKIES
+        value: "1"
+      - key: AHAAR_TRUST_PROXY
+        value: "1"

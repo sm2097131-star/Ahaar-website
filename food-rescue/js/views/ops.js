@@ -6,6 +6,7 @@ import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { chip, statusChip, tierChip, riskChip, banner, tile, countdown, auditList, describeEvent, empty, rupee, short, catLabel, ASSIGN_LABEL } from '../ui/components.js';
 import { mapSvg, mapLegend } from '../ui/map.js';
+import { viewPhoto } from '../ui/camera.js';
 import { LS, AS } from '../engine/statemachine.js';
 import { verifyChain, forListing } from '../engine/audit.js';
 import { eligibleCouriers, priorityOf, activeAssignment, effectiveDeliverBy } from '../engine/dispatch.js';
@@ -13,28 +14,53 @@ import { RISK_RULES_TABLE } from '../engine/risk.js';
 import { overview, ROUTE_TABLE, esgReport } from '../api.js';
 
 const ctx = () => ctxFor('ops');
-const MAIN_TABS = [['live', 'Live'], ['queue', 'To do'], ['audit', 'Audit'], ['fleet', 'People'], ['assets', 'Hubs'], ['accounts', 'Accounts']];
-const MORE_TABS = [['policy', 'Policy'], ['econ', 'Economics'], ['api', 'API']]; // reference material, tucked away
+const MAIN_TABS = [['live', 'Live'], ['queue', 'To do'], ['audit', 'Audit'], ['accounts', 'Accounts']];
+const MORE_TABS = [['setup', 'Setup'], ['fleet', 'People'], ['assets', 'Hubs'], ['policy', 'Policy'], ['econ', 'Economics'], ['api', 'API']]; // day-to-day approvals live under Accounts; the rest is reference
 const tabBtn = (tab, o) => ([k, t]) => html`<button role="tab" class="${tab === k ? 'on' : ''}" data-act="ops.tab" data-t="${k}">${t}${k === 'queue' && (o.openTickets + o.review) ? html` <span class="chip amber">${o.openTickets + o.review}</span>` : ''}</button>`;
 let users = null; // loaded from the server when the Accounts tab opens
+
+// First-run checklist for a new live deployment; disappears once everything is in place.
+function checklist(s) {
+  const steps = [
+    ['Set your organisation name and address', !/set your sfdo|set the registered/i.test(s.org.name + ' ' + s.org.address), 'setup'],
+    ['Add a real diversion partner and remove the placeholders', Object.values(s.partners).some((p) => !isPlaceholder(p)) && !Object.values(s.partners).some(isPlaceholder), 'setup'],
+    ['Approve at least one courier', Object.values(s.couriers).some((c) => !c.virtual && c.trainingDone), 'accounts'],
+    ['Verify at least one hub', Object.values(s.hubs).some((h) => h.registration.verified), 'accounts'],
+  ];
+  if (steps.every(([, ok]) => ok)) return '';
+  return html`<section class="card"><h3>Before the first pickup</h3>
+    <ul style="list-style:none;padding:0;margin:0" class="stack tight">${steps.map(([t, ok, tab]) => html`<li class="row"><span class="chip ${ok ? 'green' : 'amber'}">${ok ? 'Done' : 'To do'}</span> ${ok ? html`<span class="muted">${t}</span>` : html`<button class="linkbtn" data-act="ops.tab" data-t="${tab}">${t}</button>`}</li>`)}</ul></section>`;
+}
 
 function live(s) {
   const o = overview(s);
   const L = Object.values(s.listings).filter((l) => ![LS.REJECTED, LS.CANCELLED].includes(l.status)).sort((a, b) => b.createdAt - a.createdAt);
   const sel = ui.opsListingId && s.listings[ui.opsListingId];
   return html`<div class="stack">
-    <div class="tiles">${tile('Live rescues', o.live, 'in the pipeline now')}${tile('Delivered (session)', o.delivered, 'hub receipt complete', 'good')}${tile('Portions rescued', s.stats.mealsTotal.toLocaleString('en-IN'), 'incl. fictional history')}
-      ${tile('Diverted to compost', s.stats.abortedDiverted, 'decay guard / unsafe', s.stats.abortedDiverted ? 'warn' : '')}${tile('Open tickets', o.openTickets, 'need an ops decision', o.openTickets ? 'warn' : '')}${tile('Audit chain', o.chain.ok ? 'Intact' : 'BROKEN', o.chain.ok ? o.chain.length + ' entries' : 'entry #' + o.chain.seq, o.chain.ok ? 'good' : 'bad')}</div>
+    ${isDemo() ? '' : checklist(s)}
+    <div class="tiles">${tile('In progress', o.live, 'rescues underway')}${tile('Delivered', o.delivered, 'this session', 'good')}${tile('Needs you', o.openTickets + o.review, 'tickets and reviews', o.openTickets + o.review ? 'warn' : '')}${tile('Safety record', o.chain.ok ? 'Intact' : 'BROKEN', o.chain.ok ? o.chain.length + ' entries' : 'entry #' + o.chain.seq, o.chain.ok ? 'good' : 'bad')}</div>
     <div class="grid2"><section class="card"><h3>City map</h3><div data-live="map">${mapSvg(s, {})}</div>${mapLegend}</section>
-      <section class="card"><h3>Activity</h3>${s.notices.length ? html`<ul class="small" style="padding-left:16px;margin:0">${s.notices.slice(-9).reverse().map((n) => html`<li><span class="mono">${fmtTime(n.at)}</span> <span class="muted">[${n.role}]</span> ${n.text}</li>`)}</ul>` : empty('Run a scenario from the Overview tab.')}</section></div>
-    <section class="card"><h3>Listings</h3>${L.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Listing</th><th>Donor</th><th>Status</th><th>Hub deadline</th><th>Courier</th><th>Destination</th></tr></thead><tbody>${L.slice(0, 14).map((l) => {
+      <section class="card"><h3>Activity</h3>${s.notices.length ? html`<ul class="small" style="padding-left:16px;margin:0">${s.notices.slice(-6).reverse().map((n) => html`<li><span class="mono">${fmtTime(n.at)}</span> ${n.text}</li>`)}</ul>` : empty(isDemo() ? 'Nothing yet. Run the demo from the Start page.' : 'Nothing yet.')}</section></div>
+    <section class="card"><h3>Listings</h3>${L.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Listing</th><th>Status</th><th>Deadline</th><th>Courier</th><th>Going to</th></tr></thead><tbody>${L.slice(0, 10).map((l) => {
       const a = activeAssignment(s, l);
       const by = l.triage.clock.kind !== 'none' ? effectiveDeliverBy(l) : null;
-      return html`<tr data-act="ops.sel" data-id="${l.id}" style="cursor:pointer;${ui.opsListingId === l.id ? 'background:var(--green-soft)' : ''}"><td><strong>${l.title}</strong><div class="small muted">${l.portions}p · ${l.lotNo}</div></td><td>${s.donors[l.donorId].name} ${tierChip(l.tier)}</td><td>${statusChip(l.status)}${l.reassignCount ? html`<div class="small muted">re-assigned ${l.reassignCount}×</div>` : ''}</td><td>${by && ![LS.DELIVERED, LS.CLOSED, LS.ABORTED, LS.REJECTED].includes(l.status) ? countdown(by, s.clock.now) : '-'}</td><td>${a ? s.couriers[a.courierId].name : '-'}</td><td>${s.hubs[l.currentHubId]?.name || '-'}</td></tr>`;
-    })}</tbody></table></div>` : empty('No listings yet. Use a scenario on the Overview tab, or list food from the Donor app.')}</section>
+      return html`<tr data-act="ops.sel" data-id="${l.id}" style="cursor:pointer;${ui.opsListingId === l.id ? 'background:var(--green-soft)' : ''}"><td><strong>${l.title}</strong><div class="small muted">${s.donors[l.donorId].name}</div></td><td>${statusChip(l.status)}${l.reassignCount ? html`<div class="small muted">re-assigned ${l.reassignCount}×</div>` : ''}</td><td>${by && ![LS.DELIVERED, LS.CLOSED, LS.ABORTED, LS.REJECTED].includes(l.status) ? countdown(by, s.clock.now) : '-'}</td><td>${a ? s.couriers[a.courierId].name : '-'}</td><td>${s.hubs[l.currentHubId]?.name || '-'}</td></tr>`;
+    })}</tbody></table></div>` : empty('No listings yet.')}</section>
     ${sel ? html`<section class="card"><h3>${sel.title}: event log</h3>${auditList(forListing(s, sel.id), s, { max: 40, showHash: true })}</section>` : ''}
+    ${sel && !isDemo() ? photosCard(s, sel) : ''}
   </div>`;
 }
+
+// Evidence photos taken with the in-app camera for one listing (live mode): ops can open them; the audit log keeps their hashes.
+function photosCard(s, l) {
+  const ids = forListing(s, l.id).flatMap((e) => [e.data?.photoId, e.data?.receiptPhotoId].filter(Boolean));
+  if (!ids.length) return '';
+  return html`<section class="card"><h3>Photos</h3><div class="row">${[...new Set(ids)].map((id, i) => html`<button class="btn sm" data-act="ops.photo" data-id="${id}">Photo ${i + 1}</button>`)}</div>
+    <p class="small muted">Taken with the in-app camera at the pickup and at the hub. The audit log records each photo's SHA-256.</p></section>`;
+}
+
+const CLASS_LABEL = { volunteer: 'Volunteer (sealed and dry food)', ngo_team: 'NGO team (all food)', paid_fleet: 'Paid fleet (all food)' };
+const classSelect = (c, id) => html`<select id="${id}" aria-label="Courier type" style="width:auto;min-height:34px;padding:4px 8px">${Object.entries(CLASS_LABEL).map(([k, t]) => html`<option value="${k}" ${c.class === k ? 'selected' : ''}>${t}</option>`)}</select>`;
 
 function ticketActions(t) {
   if (t.type === 'THERMOMETER_FAILURE') return html`<button class="btn sm primary" data-act="ops.ticket" data-id="${t.id}" data-r="approve_backup">Approve backup thermometer</button><button class="btn sm" data-act="ops.ticket" data-id="${t.id}" data-r="deny">Deny, re-assign</button>`;
@@ -100,13 +126,43 @@ function accounts(s) {
     donors: Object.values(s.donors).filter((d) => d.tier === 2 && d.type === 'small_firm' && d.status === 'active'),
   };
   return html`<div class="stack"><section class="card"><h3>Waiting for your decision</h3>
-    ${pending.couriers.length || pending.hubs.length ? html`<ul class="small">${pending.couriers.map((c) => html`<li>Courier <strong>${c.name}</strong> (${c.vehicle.replace('_', '-')}, ${c.hasKit ? 'has' : 'no'} thermometer) <button class="btn sm primary" data-act="ops.approve" data-id="${c.id}" data-a="1">Approve</button></li>`)}
+    ${pending.couriers.length || pending.hubs.length ? html`<ul class="small">${pending.couriers.map((c) => html`<li>Courier <strong>${c.name}</strong> (${c.vehicle.replace('_', '-')}, ${c.hasKit ? 'has' : 'no'} thermometer) ${classSelect(c, 'cls-' + c.id)} <button class="btn sm primary" data-act="ops.approve" data-id="${c.id}" data-a="1">Approve</button></li>`)}
       ${pending.hubs.map((h) => html`<li>Hub <strong>${h.name}</strong> (${h.locality}) <button class="btn sm primary" data-act="ops.verifyHub" data-id="${h.id}" data-v="1">Verify after site visit</button></li>`)}</ul>` : empty('No couriers or hubs are waiting for approval.')}
-    ${pending.donors.length ? html`<p class="small muted">Small firms registered as Tier 2: ${pending.donors.map((d) => d.name).join(', ')}. Upgrade them in Fleet & donors once you have checked their FSSAI licence.</p>` : ''}</section>
+    ${pending.donors.length ? html`<p class="small muted">Small firms registered as Tier 2: ${pending.donors.map((d) => d.name).join(', ')}. Upgrade them under More, then People, once you have checked their FSSAI licence.</p>` : ''}</section>
     <section class="card"><div class="row between"><h3 style="margin:0">Sign-in accounts</h3><button class="btn sm" data-act="ops.users">Refresh</button></div>
     ${users ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Linked to</th><th>Last sign-in</th><th></th></tr></thead><tbody>${users.map((u) => html`<tr><td class="mono">${u.email}</td><td>${u.name}</td><td>${u.role}${u.demo ? html` ${chip('demo', 'muted')}` : ''}</td><td class="mono small">${u.actorId}</td><td class="small">${u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'never'}</td>
       <td>${u.role === 'ops' ? '' : html`<button class="btn sm ${u.disabled ? 'primary' : 'danger'}" data-act="ops.disable" data-id="${u.id}" data-d="${u.disabled ? 0 : 1}">${u.disabled ? 'Enable' : 'Disable'}</button>`}</td></tr>`)}</tbody></table></div>
       <p class="small muted">Disabling an account signs that person out everywhere. A disabled hub is closed; a disabled courier goes offline.</p>` : empty('Loading accounts…')}</section></div>`;
+}
+
+// Organisation details and diversion partners: what a new operator sets before the first pickup.
+const isPlaceholder = (p) => /placeholder/i.test(p.id + p.name);
+function setup(s) {
+  const f = (ui.draft.setup ||= { name: s.org.name, address: s.org.address, registration: s.org.registration || '' });
+  const partners = Object.values(s.partners);
+  const p = (ui.draft.partner ||= { type: 'composting' });
+  return html`<div class="stack page">
+    <section class="card"><h3>Your organisation</h3>
+      <p class="small muted">Printed on every Schedule II record and on the diversion report. Use the name and address your surplus-food distribution registration was issued in.</p>
+      <div class="field"><label for="so-n">Organisation name</label><input id="so-n" type="text" data-bind="setup.name" value="${f.name}"></div>
+      <div class="field"><label for="so-a">Registered address</label><input id="so-a" type="text" data-bind="setup.address" value="${f.address}"></div>
+      <div class="field"><label for="so-r">Registration number (optional)</label><input id="so-r" type="text" data-bind="setup.registration" value="${f.registration}"></div>
+      <button class="btn primary" data-act="ops.saveOrg">Save</button></section>
+    <section class="card"><h3>Diversion partners</h3>
+      <p class="small muted">Where food goes when it cannot be delivered safely. Add your real composting or biogas partners, then remove the placeholders.</p>
+      <div class="tblwrap"><table class="tbl"><tbody>${partners.map((x) => html`<tr><td>${x.name}${isPlaceholder(x) ? html` ${chip('placeholder', 'amber')}` : ''}<div class="small muted">${x.type} · ${x.loc.lat.toFixed(4)}, ${x.loc.lng.toFixed(4)}</div></td><td style="text-align:right"><button class="btn sm danger" data-act="ops.delPartner" data-id="${x.id}">Remove</button></td></tr>`)}</tbody></table></div>
+      <h4 style="margin-top:14px">Add a partner</h4>
+      <div class="cols2"><div class="field"><label for="sp-n">Name</label><input id="sp-n" type="text" data-bind="partner.name" value="${p.name || ''}"></div>
+        <div class="field"><label for="sp-t">Type</label><select id="sp-t" data-bind="partner.type"><option value="composting" ${p.type !== 'biogas' ? 'selected' : ''}>Composting</option><option value="biogas" ${p.type === 'biogas' ? 'selected' : ''}>Biogas</option></select></div></div>
+      <div class="cols2"><div class="field"><label for="sp-la">Latitude</label><input id="sp-la" type="number" step="any" data-bind="partner.lat" data-type="number" value="${p.lat ?? ''}"></div>
+        <div class="field"><label for="sp-lo">Longitude</label><input id="sp-lo" type="number" step="any" data-bind="partner.lng" data-type="number" value="${p.lng ?? ''}"></div></div>
+      <button class="btn" data-act="ops.addPartner">Add partner</button></section>
+    <section class="card"><h3>Containers for donors</h3>
+      <p class="small muted">Returnable, QR-tracked containers keep food sealed and let you trace it. Hand a set to each kitchen that lists cooked food; kitchens without containers can use their own certified packaging.</p>
+      ${Object.values(s.donors).some((d) => d.tier === 1) ? html`<div class="cols2"><div class="field"><label for="sc-d">Kitchen</label><select id="sc-d" data-bind="issue.donorId">${Object.values(s.donors).filter((d) => d.tier === 1).map((d) => html`<option value="${d.id}" ${ui.draft.issue?.donorId === d.id ? 'selected' : ''}>${d.name} (holds ${Object.values(s.containers).filter((c) => c.holder.id === d.id && c.state === 'clean_with_donor').length})</option>`)}</select></div>
+        <div class="field"><label for="sc-k">Kind</label><select id="sc-k" data-bind="issue.kind"><option value="gastronorm_pan">Steel pan, 8 kg</option><option value="thermal_tote" ${ui.draft.issue?.kind === 'thermal_tote' ? 'selected' : ''}>Insulated tote, 20 kg</option></select></div></div>
+        <div class="field"><label for="sc-n">How many</label><input id="sc-n" type="number" min="1" max="50" data-bind="issue.count" data-type="number" value="${ui.draft.issue?.count ?? 4}"></div>
+        <button class="btn" data-act="ops.issue">Issue containers</button>` : html`<p class="small muted">Promote a kitchen to Tier 1 (More, People) first.</p>`}</section></div>`;
 }
 
 function policy(s) {
@@ -144,9 +200,9 @@ export function render(s) {
   const tab = ui.tab.ops;
   const o = overview(s);
   const inMore = MORE_TABS.some(([k]) => k === tab);
-  return html`<div class="stack"><div class="seg" style="flex-wrap:wrap" role="tablist">${MAIN_TABS.map(tabBtn(tab, o))}<button class="${inMore ? 'on' : ''}" data-act="ops.more" aria-expanded="${inMore || !!ui.opsMore}">More ${inMore || ui.opsMore ? '▴' : '▾'}</button></div>
-    ${inMore || ui.opsMore ? html`<div class="seg" style="flex-wrap:wrap" role="tablist">${MORE_TABS.map(tabBtn(tab, o))}</div>` : ''}
-    ${tab === 'live' ? live(s) : tab === 'queue' ? queue(s) : tab === 'audit' ? audit(s) : tab === 'fleet' ? fleet(s) : tab === 'assets' ? assets(s) : tab === 'accounts' ? accounts(s) : tab === 'policy' ? policy(s) : tab === 'econ' ? econ(s) : api()}</div>`;
+  return html`<div class="stack"><div class="tabs" role="tablist">${MAIN_TABS.map(tabBtn(tab, o))}<button class="${inMore ? 'on' : ''}" data-act="ops.more" aria-expanded="${inMore || !!ui.opsMore}">More ${inMore || ui.opsMore ? '▴' : '▾'}</button></div>
+    ${inMore || ui.opsMore ? html`<div class="tabs" role="tablist">${MORE_TABS.map(tabBtn(tab, o))}</div>` : ''}
+    ${tab === 'setup' ? setup(s) : tab === 'live' ? live(s) : tab === 'queue' ? queue(s) : tab === 'audit' ? audit(s) : tab === 'fleet' ? fleet(s) : tab === 'assets' ? assets(s) : tab === 'accounts' ? accounts(s) : tab === 'policy' ? policy(s) : tab === 'econ' ? econ(s) : api()}</div>`;
 }
 export const liveParts = (s) => (ui.tab.ops === 'live' ? { map: mapSvg(s, {}) } : {});
 export const onInput = (el) => {
@@ -168,13 +224,27 @@ const loadUsers = async () => {
 const done = (r, okMsg) => toast(r.error ? r.error.message : okMsg, r.error ? 'bad' : 'good');
 
 registerActions({
+  'ops.issue': async () => {
+    const f = ui.draft.issue || {};
+    const donorId = f.donorId || Object.values(getState().donors).find((d) => d.tier === 1)?.id;
+    done(await call(ctx(), 'POST /ops/containers/issue', { donorId, kind: f.kind || 'gastronorm_pan', count: f.count ?? 4 }), 'Containers issued.');
+  },
+  'ops.saveOrg': async () => { const f = ui.draft.setup || {}; done(await call(ctx(), 'POST /ops/org', { name: f.name, address: f.address, registration: f.registration }), 'Organisation details saved.'); },
+  'ops.addPartner': async () => {
+    const p = ui.draft.partner || {};
+    const r = await call(ctx(), 'POST /ops/partners', { name: p.name, type: p.type, lat: p.lat, lng: p.lng });
+    if (!r.error) ui.draft.partner = { type: p.type };
+    done(r, 'Partner added.');
+  },
+  'ops.delPartner': async (el) => done(await call(ctx(), `POST /ops/partners/${el.dataset.id}/delete`), 'Partner removed.'),
+  'ops.photo': async (el) => { try { await viewPhoto(el.dataset.id); } catch (e) { toast(e.message, 'bad'); } },
   'ops.more': () => { ui.opsMore = !ui.opsMore; saveUi(); refresh(); },
   'ops.tab': (el) => { ui.tab.ops = el.dataset.t; saveUi(); refresh(); fetchState(true); if (el.dataset.t === 'accounts') loadUsers(); },
   'ops.sel': (el) => { ui.opsListingId = el.dataset.id; saveUi(); refresh(); fetchState(true); },
   'ops.review': async (el) => done(await call(ctx(), `POST /ops/listings/${el.dataset.id}/review`, { decision: el.dataset.d, note: el.dataset.d === 'reject' ? 'Reliability or photo concerns' : '' }), 'Review recorded.'),
   'ops.ticket': async (el) => done(await call(ctx(), `POST /ops/tickets/${el.dataset.id}/resolve`, { resolution: el.dataset.r }), 'Ticket resolved: ' + el.dataset.r.replace(/_/g, ' ')),
   'ops.ban': async (el) => { const r = await call(ctx(), `POST /ops/couriers/${el.dataset.id}/ban`, { ban: el.dataset.b === '1' }); if (r.error) toast(r.error.message, 'bad'); },
-  'ops.approve': async (el) => done(await call(ctx(), `POST /ops/couriers/${el.dataset.id}/approve`, { approve: el.dataset.a === '1' }), el.dataset.a === '1' ? 'Courier approved. They can receive offers now.' : 'Approval revoked.'),
+  'ops.approve': async (el) => done(await call(ctx(), `POST /ops/couriers/${el.dataset.id}/approve`, { approve: el.dataset.a === '1', class: document.getElementById('cls-' + el.dataset.id)?.value }), el.dataset.a === '1' ? 'Courier approved. They can receive offers now.' : 'Approval revoked.'),
   'ops.verifyHub': async (el) => done(await call(ctx(), `POST /ops/hubs/${el.dataset.id}/verify`, { verified: el.dataset.v === '1' }), el.dataset.v === '1' ? 'Hub verified. The manager can now open for deliveries.' : 'Verification revoked; the hub is closed.'),
   'ops.tier': async (el) => {
     const to = Number(el.dataset.t);

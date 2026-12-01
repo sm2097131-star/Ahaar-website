@@ -1,33 +1,43 @@
-# Render Blueprint: New -> Blueprint -> pick this repo. The app lives in ./food-rescue.
+# Live deployment on Render. New -> Blueprint -> pick this repository. The app lives in ./food-rescue.
 #
-# This is the free, demo-mode setup: seeded fictional data, simulated clock, demo accounts (password demo1234).
-# The free plan has no persistent disk and sleeps after ~15 min idle, so data resets whenever the service restarts.
+# This is the real site: an empty database, the real clock, accounts that people create, and a disk that keeps everything.
+# Render needs a paid instance for a disk (Starter plus about 1 GB of disk). For a free throw-away demo use render-demo.yaml instead.
 #
-# For a real (live-mode) deployment switch to a paid plan, add the disk and admin settings below, and set AHAAR_MODE=live:
-#   plan: starter
-#   disk:
-#     name: ahaar-data
-#     mountPath: /var/data
-#     sizeGB: 1
-#   envVars: AHAAR_DATA_DIR=/var/data, AHAAR_MODE=live, AHAAR_ADMIN_EMAIL=you@example.com, AHAAR_ADMIN_PASSWORD (sync: false)
+# After the first deploy: open the service's Environment tab, set the values marked "enter it", then sign in as ops at the site's address.
 services:
   - type: web
     name: ahaar
     runtime: node
-    plan: free
+    plan: starter
     rootDir: food-rescue
     buildCommand: npm install --no-audit --no-fund # the server has no dependencies; this only prepares the runtime
     startCommand: node server/index.js
     healthCheckPath: /api/health
     autoDeploy: true
+    disk:
+      name: ahaar-data
+      mountPath: /var/data
+      sizeGB: 2
     envVars:
       - key: NODE_VERSION # node:sqlite needs Node 22.13 or newer
         value: "24"
       - key: HOST
         value: 0.0.0.0
       - key: AHAAR_MODE
-        value: demo
+        value: live
+      - key: AHAAR_DATA_DIR
+        value: /var/data
+      - key: AHAAR_BACKUP_DIR
+        value: /var/data/backups
       - key: AHAAR_SECURE_COOKIES # Render terminates HTTPS
         value: "1"
-      - key: AHAAR_TRUST_PROXY # real client IP comes from X-Forwarded-For
+      - key: AHAAR_TRUST_PROXY # the real client address comes from X-Forwarded-For
         value: "1"
+      - key: AHAAR_ADMIN_EMAIL # enter it: the first ops account
+        sync: false
+      - key: AHAAR_ADMIN_PASSWORD # enter it: 12 or more characters
+        sync: false
+      - key: AHAAR_OPERATOR_NAME # enter it: who runs the site (named on the privacy notice and terms)
+        sync: false
+      - key: AHAAR_CONTACT_EMAIL # enter it: where people send questions about their data
+        sync: false

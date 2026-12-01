@@ -2,7 +2,8 @@
 // hub check-in (geofence + rotating QR), receipt (hub OTP + sealed-container photo), diversion and earnings.
 import { html, fmtTime, fmtDateTime, fmtDur, MIN, HOUR, distM, sha256, etaMin } from '../util.js';
 import { CFG } from '../config.js';
-import { getState, call, refresh, isOffline, gpsActive, setGps } from '../store.js';
+import { getState, call, refresh, isOffline, isDemo, gpsActive, setGps } from '../store.js';
+import { takePhoto } from '../ui/camera.js';
 import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { chip, banner, clockCard, countdown, empty, rupee, auditList, catLabel, ASSIGN_LABEL, riskChip } from '../ui/components.js';
@@ -17,6 +18,8 @@ const ctx = () => ctxFor('courier');
 const draft = () => (ui.draft.courier ||= {});
 
 // ---------- helpers ----------
+// Opens the phone's maps app with the place as the destination (no map key needed).
+const navLink = (loc, label = 'Navigate') => html`<a class="btn sm" href="https://www.google.com/maps/dir/?api=1&destination=${loc.lat},${loc.lng}&travelmode=driving" target="_blank" rel="noopener">${label}</a>`;
 const outbox = () => ui.outbox[ui.courierId] || []; // lives on this phone (localStorage), not on the server
 const queuedGate = (s, aid) => outbox(s).filter((o) => o.kind === 'gate' && o.aid === aid);
 const localDone = (s, a) => a.gate.done + queuedGate(s, a.id).length;
@@ -49,17 +52,13 @@ function stepper(a) {
 
 // ---------- header ----------
 function header(s, c) {
-  return html`<section class="card"><div class="row between">
-    <div><h2 style="margin:0">${c.name}</h2>
-      <div class="row">${chip(c.class.replace('_', ' '), c.class === 'volunteer' ? 'amber' : 'blue')}${chip(c.vehicle.replace('_', '-') + ' · ' + c.capacityKg + ' kg', 'muted')}
-        ${chip(c.hasKit ? 'Thermometer kit' : 'No thermometer kit', c.hasKit ? 'green' : 'red')}${chip(c.hasInsulated ? 'Insulated box' : 'No insulated box', c.hasInsulated ? 'green' : 'amber')}${chip(c.trainingDone ? '15-min FSSAI hygiene module done' : 'Hygiene module pending', c.trainingDone ? 'green' : 'red')}</div></div>
-    <div class="row"><div class="score ${c.reliability.score < 40 ? 'low' : c.reliability.score < 60 ? 'mid' : ''}" style="--p:${c.reliability.score}" data-v="${Math.round(c.reliability.score)}" role="img" aria-label="Reliability ${Math.round(c.reliability.score)}"></div>
-      <div class="seg"><button class="${c.status === 'available' ? 'on' : ''}" data-act="courier.avail" data-v="1" ${c.banned || c.currentAssignmentId ? 'disabled' : ''}>Online</button><button class="${c.status === 'offline' ? 'on bad' : ''}" data-act="courier.avail" data-v="0" ${c.currentAssignmentId ? 'disabled' : ''}>Offline</button></div></div></div>
+  const gear = [c.vehicle.replace('_', '-'), c.capacityKg + ' kg', c.hasKit ? 'thermometer' : 'no thermometer', c.hasInsulated ? 'insulated box' : 'no insulated box'].join(' · ');
+  return html`<div class="stack tight"><div class="row between"><div class="page-head"><h1>${c.name.replace(/ \(.*/, '')}</h1><div class="muted small">${gear}</div></div>
+      <div class="seg"><button class="${c.status === 'available' ? 'on' : ''}" data-act="courier.avail" data-v="1" ${c.banned || c.currentAssignmentId ? 'disabled' : ''}>Online</button><button class="${c.status === 'offline' ? 'on bad' : ''}" data-act="courier.avail" data-v="0" ${c.currentAssignmentId ? 'disabled' : ''}>Offline</button></div></div>
     ${c.banned ? banner('bad', 'Account banned after repeated safety flags. Contact ops.', 'Banned.') : ''}
-    ${!c.trainingDone && !c.banned ? banner('warn', 'Your account is waiting for approval by ops (hygiene module and kit check). You will start receiving pickup offers once you are approved.', 'Pending approval.') : ''}
-    ${isOffline() ? banner('warn', html`No network. Safety steps are saved on this phone and synced, in order, when you reconnect. ${outbox().length ? html`<strong>${outbox().length} step(s) queued.</strong>` : ''} Hub check-in and delivery need a connection.`, 'Offline mode.') : ''}
-    <label class="check" style="margin-top:8px"><input type="checkbox" data-chg="courier.gps" ${gpsActive() ? 'checked' : ''}><span class="small">Use this phone's GPS for my position ${gpsActive() ? '(on: arrival at the pickup and the hub is detected from your real location)' : '(off: the demo moves you along the route; use +5 min to skip ahead)'}</span></label>
-  </section>`;
+    ${!c.trainingDone && !c.banned ? banner('warn', 'Waiting for ops to approve your account. Offers start once you are approved.', 'Pending approval.') : ''}
+    ${isOffline() ? banner('warn', html`No network. Safety steps are saved on this phone and sent in order when you reconnect. ${outbox().length ? html`<strong>${outbox().length} step(s) queued.</strong>` : ''}`, 'Offline.') : ''}
+    <label class="check"><input type="checkbox" data-chg="courier.gps" ${gpsActive() ? 'checked' : ''}><span class="small muted">Use this phone's GPS${gpsActive() ? ' (on)' : ' (off: the demo moves you along the route)'}</span></label></div>`;
 }
 
 // ---------- offers ----------
@@ -84,15 +83,15 @@ function gateUi(s, a, l, c) {
   const st = (n) => (n <= done ? 'done' : n === done + 1 ? 'active' : 'locked');
   const chk = (key, label, dflt = false) => html`<label class="check"><input type="checkbox" data-bind="courier.${key}" data-type="bool" ${dr[key] ?? dflt ? 'checked' : ''}><span>${label}</span></label>`;
   const therm = a.gate.thermometerFailure;
-  return html`<section class="card"><h3>Safety scan at the donor's door</h3>
-    <p class="small muted">All five steps are mandatory and ordered. You cannot skip ahead; the server refuses it. Everything you enter is written to the audit log with your GPS position.</p>
+  return html`<section class="card"><h3>Safety check at the door</h3>
+    <p class="small muted">Five checks, in order. The server will not let you skip one.</p>
     <div class="gate">
       <div class="gstep ${st(1)}"><h4><span class="gnum">1</span>Hygiene and carrier ready</h4>
         ${st(1) === 'active' ? html`${chk('hygiene', 'Hands washed / sanitised, gloves on, clean clothing')}${cooked ? chk('boxReady', 'Insulated box is ready' + (l.triage.clock.kind === 'hot' ? ' and pre-heated' : '')) : ''}${cooked ? chk('kit', 'Thermometer kit is with me and working') : ''}<button class="btn primary sm" data-act="courier.gate" data-step="1">Confirm</button>` : html`<span class="small muted">${done >= 1 ? 'Confirmed' : 'Locked'}</span>`}</div>
       <div class="gstep ${st(2)}"><h4><span class="gnum">2</span>${cooked ? 'Prep timestamp on the container' : 'Use-by date on the pack (unmasked)'}</h4>
         ${st(2) === 'active' ? html`<div class="cols2"><div class="field"><label for="g2">${cooked ? 'Time written on the label (HH:MM)' : 'Use-by date seen on the pack'}</label>
           ${cooked ? html`<input id="g2" type="time" data-bind="courier.labelTime" value="${dr.labelTime || ''}">` : html`<input id="g2" type="date" data-bind="courier.labelDate" value="${dr.labelDate || ''}">`}</div>
-          <div class="field"><label>&nbsp;</label><button class="btn sm" data-act="courier.readLabel">Read label (demo)</button></div></div>
+          ${isDemo() ? html`<div class="field"><label>&nbsp;</label><button class="btn sm" data-act="courier.readLabel">Read label (demo)</button></div>` : ''}</div>
           ${chk('unmasked', 'The label is fully visible, not covered or altered')}
           <p class="small muted">${cooked ? html`Declared by the donor: cooked at ${fmtTime(l.prep.cookedAt)}. A difference of more than 10 min refuses the pickup.` : html`Declared use-by: ${fmtDateTime(l.prep.useBy)}`}</p>
           <button class="btn primary sm" data-act="courier.gate" data-step="2">Confirm</button>` : html`<span class="small muted">${done >= 2 ? 'Verified' : 'Locked'}</span>`}</div>
@@ -102,9 +101,9 @@ function gateUi(s, a, l, c) {
           ${therm?.status === 'approved' ? banner('info', 'Backup thermometer approved. Use a second device and photograph it. The delivery window was shortened.') : ''}
           <p class="small">Rule for this food: ${l.triage.clock.kind === 'hot' ? '60 C or above' : l.triage.clock.kind === 'cold' ? '5 C or below (up to 7 C only if the hub is within 60 min)' : 'room temperature; the danger-zone clock keeps running'}. Ambient air: ${s.env.ambientC} C.</p>
           <div class="cols2"><div class="field"><label for="g3">Reading on the thermometer (C)</label><input id="g3" type="number" step="0.1" data-bind="courier.temp" data-type="number" value="${dr.temp ?? ''}"></div>
-            <div class="field"><label for="g3p">Demo: value the camera sees</label><input id="g3p" type="number" step="0.1" data-bind="courier.photoTemp" data-type="number" value="${dr.photoTemp ?? ''}" placeholder="same as reading"></div></div>
-          <div class="row"><button class="btn sm" data-act="courier.photoTemp" ${therm?.status === 'pending' ? 'disabled' : ''}>Capture live photo</button><button class="btn sm ghost" data-act="courier.photoGallery">Choose from gallery</button>${therm?.status ? '' : html`<button class="btn sm ghost" data-act="courier.thermFail">Thermometer failed</button>`}</div>
-          ${dr.photo ? html`<div class="row" style="margin-top:8px"><img class="photo" src="${dr.photo.thumb || ''}" alt="Thermometer photo"><span class="small muted">${dr.photo.source === 'live' ? 'Live capture' : 'Gallery file'} · shows ${dr.photo.readingC ?? '?'} C</span></div>` : ''}
+            ${isDemo() ? html`<div class="field"><label for="g3p">Demo: value the camera sees</label><input id="g3p" type="number" step="0.1" data-bind="courier.photoTemp" data-type="number" value="${dr.photoTemp ?? ''}" placeholder="same as reading"></div>` : ''}</div>
+          <div class="row"><button class="btn sm" data-act="courier.photoTemp" ${therm?.status === 'pending' ? 'disabled' : ''}>${isDemo() ? 'Capture live photo' : 'Open camera'}</button>${isDemo() ? html`<button class="btn sm ghost" data-act="courier.photoGallery">Choose from gallery</button>` : ''}${therm?.status ? '' : html`<button class="btn sm ghost" data-act="courier.thermFail">Thermometer failed</button>`}</div>
+          ${dr.photo ? html`<div class="row" style="margin-top:8px"><img class="photo" src="${dr.photo.thumb || ''}" alt="Thermometer photo"><span class="small muted">${dr.photo.stored ? 'Photo saved. The number you typed is the reading.' : html`${dr.photo.source === 'live' ? 'Live capture' : 'Gallery file'} · shows ${dr.photo.readingC ?? '?'} C`}</span></div>` : ''}
           <div class="row" style="margin-top:8px"><button class="btn primary sm" data-act="courier.gate" data-step="3" ${therm?.status === 'pending' ? 'disabled' : ''}>Submit reading</button></div>
           ${dr.err3 ? html`<div style="margin-top:8px">${banner('bad', dr.err3)}${dr.canReject ? html`<div class="row" style="margin-top:8px"><button class="btn danger" data-act="courier.reject" data-code="${dr.rejectCode || 'temperature'}">Refuse this pickup</button></div>` : ''}</div>` : ''}` : html`<p class="small">No temperature limit for sealed or dry goods.</p><button class="btn primary sm" data-act="courier.gate" data-step="3">Continue</button>`)
           : html`<span class="small muted">${done >= 3 ? (a.gate.step3?.waived ? 'Not required' : `Logged ${a.gate.step3?.tempC} C`) : 'Locked'}</span>`}</div>
@@ -133,7 +132,7 @@ function transitUi(s, a, l, c) {
   return html`<section class="card"><h3>Take it to ${hub.name}</h3>
     <div class="row between"><span>${near ? chip('Inside the geofence', 'green') : chip(Math.round(d) + ' m away · ETA ' + Math.round(eta) + ' min', 'blue')}</span><span class="small">Hub deadline ${fmtTime(by)} ${countdown(by, s.clock.now)}</span></div>
     <div data-live="mini">${mapSvg(s, { focus: c.id, height: 220 })}</div>
-    <p class="small muted">Keep the box shut. The clock keeps running. Use "+5 min" in the clock bar to skip ahead on the road.</p>
+    <p class="small muted">Keep the box shut. The clock keeps running. Use "+5 min" in Demo controls to skip ahead on the road.</p>
     <h4>Check in at the hub</h4>
     <div class="field"><label for="qr">Scan the hub's rotating QR (or type the 8-character code shown under it)</label><input id="qr" type="text" data-bind="courier.qrCode" value="${dr.qrCode || ''}" placeholder="e.g. 3F9A12BC" autocomplete="off"></div>
     <div class="row">${s.derived?.hubQr?.[a.hubId] ? html`<button class="btn sm" data-act="courier.scan">Scan with camera (demo reads the hub screen)</button>` : ''}<button class="btn primary" data-act="courier.checkin" ${isOffline() ? 'disabled' : ''}>Check in</button></div>
@@ -176,8 +175,8 @@ function activeJob(s, c, a) {
   if (a.divertTo && !a.divertDoneAt) return divertUi(s, a, l, c);
   const dist = distM(c.loc, d.loc);
   return html`<div class="stack">
-    <section class="card"><div class="row between"><h3 style="margin:0">${l.title}</h3>${riskChip(l.triage.risk)}</div>${stepper(a)}
-      <dl class="kv" style="margin-top:8px"><dt>Pickup</dt><dd>${d.name}, ${d.address}</dd><dt>Drop</dt><dd>${hub.name}</dd><dt>Load</dt><dd>${l.portions} portions · ${l.qtyKg} kg · ${l.vegStatus === 'veg' ? 'veg' : 'non-veg'}</dd>
+    <section class="card"><h3>${l.title}</h3>${stepper(a)}
+      <dl class="kv" style="margin-top:8px"><dt>Pickup</dt><dd>${d.name}, ${d.address} ${navLink(d.loc)}</dd><dt>Drop</dt><dd>${hub.name} ${navLink(hub.loc)}</dd><dt>Load</dt><dd>${l.portions} portions · ${l.qtyKg} kg · ${l.vegStatus === 'veg' ? 'veg' : 'non-veg'}</dd>
         <dt>Pay</dt><dd>${a.payout.kind === 'inr' ? rupee(a.payout.amount) : a.payout.amount + ' credits'} (${a.payout.status.replace('_', ' ')})</dd></dl></section>
     ${clockCard(l, s.clock.now)}
     ${a.state === AS.ACCEPTED ? html`<section class="card"><p>Head to the pickup. Your trip starts the ETA clock; the paid fleet and the dispatcher watch for no-shows.</p><div class="row"><button class="btn primary" data-act="courier.depart">Start trip to ${d.locality}</button><button class="btn ghost" data-act="courier.cancel">Cancel</button></div></section>` : ''}
@@ -187,7 +186,7 @@ function activeJob(s, c, a) {
     ${a.state === AS.AT_PICKUP ? gateUi(s, a, l, c) : ''}
     ${a.state === AS.IN_TRANSIT ? transitUi(s, a, l, c) : ''}
     ${a.state === AS.AT_HUB ? atHubUi(s, a, l, c) : ''}
-    <section class="card"><h3>This job's log</h3>${auditList(forListing(s, l.id), s, { max: 14 })}</section>
+    <section class="card"><details class="fold"><summary>Job log</summary>${auditList(forListing(s, l.id), s, { max: 14 })}</details></section>
   </div>`;
 }
 
@@ -213,7 +212,7 @@ export function render(s) {
   if (draft()._for !== (a?.id || null)) { ui.draft.courier = { _for: a?.id || null }; }
   const tab = ui.tab.courier;
   return html`<div class="stack phone">${header(s, c)}
-    <div class="seg"><button class="${tab === 'jobs' ? 'on' : ''}" data-act="courier.tab" data-t="jobs">Jobs</button><button class="${tab === 'earn' ? 'on' : ''}" data-act="courier.tab" data-t="earn">Earnings</button></div>
+    <div class="tabs"><button class="${tab === 'jobs' ? 'on' : ''}" data-act="courier.tab" data-t="jobs">Jobs</button><button class="${tab === 'earn' ? 'on' : ''}" data-act="courier.tab" data-t="earn">Earnings</button></div>
     ${tab === 'earn' ? earnings(s, c) : a ? activeJob(s, c, a) : html`<div class="stack">${offers.length ? offers.map((o) => offerCard(s, o)) : empty(c.status === 'available' ? 'You are online. New pickup offers will appear here.' : 'You are offline. Go online to receive offers.')}
       ${s.notices.filter((n) => n.role === 'courier' && n.id === c.id).slice(-3).map((n) => banner(n.level === 'warn' ? 'warn' : 'info', n.text))}</div>`}</div>`;
 }
@@ -239,7 +238,7 @@ async function gateStep(step) {
     const cooked = l.triage.requirements.needsThermometer;
     body = cooked ? { labelSeen: !!dr.labelTime, unmasked: !!dr.unmasked, observedTime: dr.labelTime ? hhmmToTs(dr.labelTime, l.prep.cookedAt) : 0 } : { labelSeen: !!dr.labelDate, unmasked: !!dr.unmasked, observedUseBy: dr.labelDate ? Date.parse(dr.labelDate + 'T00:00:00Z') : 0 };
   }
-  if (step === 3 && l.triage.requirements.needsThermometer) body = { tempC: dr.temp, photo: dr.photo, instrument: a.gate.backupApproved ? 'backup' : 'ir' };
+  if (step === 3 && l.triage.requirements.needsThermometer) body = { tempC: dr.temp, photo: dr.photo?.stored ? { id: dr.photo.id } : dr.photo, instrument: a.gate.backupApproved ? 'backup' : 'ir' };
   if (step === 4) body = { noOffOdour: dr.noOffOdour ?? true, noVisibleSpoilage: dr.noVisibleSpoilage ?? true, segregationOk: dr.segregationOk ?? true, vegMatches: dr.vegMatches ?? true };
   if (step === 5) body = { otp: (dr.otp || '').trim(), stickerPlaced: !!dr.sticker };
 
@@ -316,10 +315,17 @@ registerActions({
     draft().unmasked = true;
     refresh();
   },
-  'courier.photoTemp': () => {
+  'courier.photoTemp': async () => {
     const s = getState();
     const dr = draft();
     if (dr.temp == null || dr.temp === '') return toast('Enter the thermometer reading first.', 'bad');
+    if (!isDemo()) {
+      try {
+        dr.photo = { ...(await takePhoto('thermometer', 'Show the thermometer display next to the sealed container.')), source: 'live', stored: true };
+        refresh();
+      } catch (e) { toast(e.message, 'bad'); }
+      return;
+    }
     const shown = dr.photoTemp != null && dr.photoTemp !== '' ? dr.photoTemp : dr.temp;
     dr.photo = demoThermometerPhoto(Number(shown), s.clock.now);
     refresh();
@@ -349,11 +355,17 @@ registerActions({
     if (r.error) { dr.errHub = r.error.message; toast(r.error.message, 'bad'); refresh(); } else { dr.errHub = null; toast('Checked in. Wait for the hub manager to inspect.', 'good'); }
   },
   'courier.heardOtp': () => { const s = getState(); const a = currentJob(s, s.couriers[ui.courierId]); draft().hubOtp = s.derived?.heardOtp?.[a.id] || ''; refresh(); },
-  'courier.hubPhoto': () => { draft().hubPhoto = demoSealedPhoto(getState().clock.now); refresh(); },
+  'courier.hubPhoto': async () => {
+    if (isDemo()) { draft().hubPhoto = demoSealedPhoto(getState().clock.now); return refresh(); }
+    try {
+      draft().hubPhoto = { ...(await takePhoto('sealed', 'Show the sealed containers where you placed them at the hub.')), source: 'live', stored: true };
+      refresh();
+    } catch (e) { toast(e.message, 'bad'); }
+  },
   'courier.confirm': async () => {
     const dr = draft();
     if (!dr.hubPhoto) return toast('Take the photo of the sealed containers first.', 'bad');
-    const r = await act('hub/confirm', { otp: String(dr.hubOtp || '').trim(), photo: dr.hubPhoto });
+    const r = await act('hub/confirm', { otp: String(dr.hubOtp || '').trim(), photo: dr.hubPhoto?.stored ? { id: dr.hubPhoto.id } : dr.hubPhoto });
     if (r.error) { dr.errHub = r.error.message; toast(r.error.message, 'bad'); refresh(); } else toast('Delivered. Payout unlocks after reconciliation.', 'good');
   },
   'courier.incident': async () => { const r = await act('incident', { text: 'Courier reported a problem in transit' }); if (r.error) fail(r); else toast('Reported. Ops opened a ticket and the batch is diverted.', 'info'); },

@@ -1,6 +1,6 @@
 // Donor app: Tier 1 fast listing (< 30 s), Tier 2 screening wizard, listing tracker with handover OTP + custody record.
 import { html, raw, esc, fmtTime, fmtDateTime, MIN, HOUR } from '../util.js';
-import { getState, call, read, refresh } from '../store.js';
+import { getState, call, read, refresh, isDemo } from '../store.js';
 import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { chip, statusChip, tierChip, riskChip, banner, clockCard, auditList, empty, catLabel, rupee } from '../ui/components.js';
@@ -17,32 +17,24 @@ const ctx = () => ctxFor('donor');
 const hub0 = (s, l) => s.hubs[l.currentHubId];
 const COOKED_CATS = ['rice_dish', 'dal_curry', 'dairy_sweet', 'egg_meat_fish', 'cold_only', 'roti_dry'];
 
-function score(v) {
-  return html`<div class="score ${v < 40 ? 'low' : v < 60 ? 'mid' : ''}" style="--p:${v}" data-v="${v}" role="img" aria-label="Reliability score ${v} of 100"></div>`;
-}
-
 function header(s, d) {
   const held = Object.values(s.containers).filter((c) => c.holder.id === d.id && c.state === 'clean_with_donor').length;
-  const sub = s.billing.subscriptions[d.id];
-  return html`<section class="card"><div class="row between">
-    <div class="row">${score(d.reliability.score)}<div><h2 style="margin:0">${d.name}</h2>
-      <div class="row">${tierChip(d.tier)}${chip(d.type.replace(/_/g, ' '), 'muted')}${d.status !== 'active' ? chip(d.status.toUpperCase(), 'red') : ''}${d.strikes ? chip(d.strikes + ' strike(s)', 'amber') : ''}</div></div></div>
-    <div class="small muted" style="text-align:right">${d.tier === 1 ? html`FSSAI ${d.fssai.licenceNo} · hygiene rating ${d.fssai.hygieneRating}/5<br>${held} clean container(s) on hand${sub ? html` · ${esc(sub.plan)}` : ''}` : html`Reliability: questionnaire ${Math.round((d.reliability.questionnaireCompleteness ?? 0) * 100)}%, AI triage ${d.reliability.triage.passed}/${d.reliability.triage.total}, inspections ${d.reliability.inspections.pass} ok / ${d.reliability.inspections.fail} failed`}</div></div>
-    ${d.status !== 'active' ? banner('bad', 'Listings are blocked on this account until ops reviews it.', 'Account ' + d.status + '.') : ''}
-  </section>`;
+  const line = d.tier === 1 ? `Licensed kitchen · FSSAI ${d.fssai.licenceNo} · ${held} clean container(s) on hand` : 'Sealed, labelled food only';
+  return html`<div class="stack tight"><div class="page-head"><h1>${d.name}</h1><div class="muted small">${line}${d.strikes ? ` · ${d.strikes} strike(s)` : ''}</div></div>
+    ${d.status !== 'active' ? banner('bad', 'Listings are blocked on this account until ops reviews it.', 'Account ' + d.status + '.') : ''}</div>`;
 }
 
 // ---------- listings tab ----------
 function listingsTab(s, d) {
   const mine = Object.values(s.listings).filter((l) => l.donorId === d.id).sort((a, b) => b.createdAt - a.createdAt);
   if (ui.listingId && s.listings[ui.listingId]?.donorId === d.id) return detail(s, d, s.listings[ui.listingId]);
-  const notes = s.notices.filter((n) => n.role === 'donor' && n.id === d.id).slice(-3).reverse();
+  const note = s.notices.filter((n) => n.role === 'donor' && n.id === d.id).slice(-1)[0];
   return html`<div class="stack">
-    ${notes.length ? html`<div class="stack tight">${notes.map((n) => banner(n.level === 'warn' ? 'warn' : 'info', n.text))}</div>` : ''}
-    <div class="row between"><h3 style="margin:0">Your listings</h3><button class="btn primary" data-act="donor.tab" data-t="new">+ New surplus listing</button></div>
+    ${note ? banner(note.level === 'warn' ? 'warn' : 'info', note.text) : ''}
+    <div class="row between"><h3 style="margin:0">Your listings</h3><button class="btn primary" data-act="donor.tab" data-t="new">New listing</button></div>
     ${mine.length ? mine.map((l) => html`<div class="item" data-act="donor.open" data-id="${l.id}" tabindex="0" role="button">
       <div class="row between"><strong>${l.title}</strong>${statusChip(l.status)}</div>
-      <div class="muted small">${l.portions} portions · ${l.qtyKg} kg · ${riskChip(l.triage.risk)} · lot ${l.lotNo} · listed ${fmtTime(l.createdAt)}</div></div>`) : empty('No listings yet. Create one to see triage, dispatch and the custody record.')}
+      <div class="muted small">${l.portions} portions · listed ${fmtTime(l.createdAt)}</div></div>`) : empty('No listings yet.')}
   </div>`;
 }
 
@@ -55,38 +47,30 @@ function detail(s, d, l) {
   const t = l.triage;
   const cancellable = ![LS.IN_TRANSIT, LS.AT_HUB, LS.DELIVERED, LS.CLOSED, LS.REJECTED, LS.CANCELLED, LS.EXPIRED, LS.ABORTED].includes(l.status);
   return html`<div class="stack">
-    <div class="row between"><button class="btn sm" data-act="donor.back">&larr; All listings</button><div class="row">${statusChip(l.status)}${riskChip(t.risk)}</div></div>
-    <div class="grid2">
-      <div class="stack">
-        <section class="card"><h2>${l.title}</h2>
-          <dl class="kv"><dt>Quantity</dt><dd>${l.portions} portions (~${l.qtyKg} kg)</dd><dt>Lot no.</dt><dd class="mono">${l.lotNo}</dd>
-            <dt>Veg / non-veg</dt><dd>${l.vegStatus === 'veg' ? 'Vegetarian' : l.vegStatus === 'egg' ? 'Contains egg (non-veg)' : l.vegStatus === 'nonveg' ? 'Non-vegetarian' : 'As on pack'}</dd>
-            <dt>Category</dt><dd>${catLabel(l.category)}</dd>
-            ${l.prep.cookedAt ? html`<dt>Cooked / held</dt><dd>${fmtTime(l.prep.cookedAt)}, ${l.prep.holding.replace('_', '-')}</dd>` : html`<dt>Use-by</dt><dd>${fmtDateTime(l.prep.useBy)}</dd>`}
-            <dt>Containers</dt><dd>${l.container.mode === 'platform' ? l.container.containerIds.join(', ') || '-' : l.container.mode === 'own_certified' ? 'Your own certified food-grade packaging' : 'Original sealed packs'}</dd>
-            <dt>Courier</dt><dd>${a ? s.couriers[a.courierId].name : '-'}</dd><dt>Destination</dt><dd>${hub ? hub.name : '-'}</dd></dl>
-        </section>
-        <section class="card"><h3>Why this decision</h3>
-          <div class="row">${chip('Verdict: ' + t.verdict.replace('_', ' '), t.verdict === 'reject' ? 'red' : t.verdict === 'review' ? 'amber' : 'green')}</div>
-          <ul class="small">${t.reasons.map((r) => html`<li class="${r.level === 'reject' ? 'strong' : ''}">${r.level === 'reject' ? '✗ ' : r.level === 'warn' ? '! ' : '· '}${r.text}</li>`)}</ul>
-          ${t.conditions.length ? html`<h4>Conditions</h4><ul class="small">${t.conditions.map((c) => html`<li>${c}</li>`)}</ul>` : ''}
-          ${t.ai ? html`<h4>AI photo triage <span class="muted small">(${t.ai.provider}; it can reject or flag, never approve)</span></h4><ul class="small">${t.ai.checks.map((c) => html`<li>${c.status === 'pass' ? '✓' : c.status === 'flag' ? '!' : '✗'} ${c.label}: ${c.detail} <span class="muted">[${c.source}]</span></li>`)}</ul><p class="small muted">${t.ai.disclaimer}</p>` : ''}
-        </section>
-        <section class="card"><h3>Event log</h3>${auditList(forListing(s, l.id), s, { max: 30 })}</section>
-      </div>
-      <div class="stack">
-        ${clockCard(l, s.clock.now)}
-        ${otpRes.data ? html`<section class="card hl"><h3>Handover OTP</h3><p class="small">${otpRes.data.courier} is at your door (safety scan step ${otpRes.data.step} of 5). Give this OTP <strong>only after</strong> they have checked the temperature and sealed the containers.</p><div class="otp">${otpRes.data.otp}</div></section>` : ''}
-        ${[LS.IN_TRANSIT, LS.AT_HUB, LS.DELIVERED, LS.CLOSED].includes(l.status) ? banner('good', 'Custody moved to the courier. Your declaration covers the food up to this moment.', 'Handed over.') : ''}
-        <section class="card"><h3>Custody record (Schedule-II)</h3>
-          ${banner('warn', 'Evidence trail only. It records who held the food, when and at what temperature. It does not transfer legal liability.')}
-          <div class="small row"><span>${rec.scheduleII.status === 'locked' ? chip('Locked ' + fmtTime(rec.scheduleII.lockedAt), 'green') : chip('Draft until custody transfers', 'muted')}</span></div>
-          <dl class="kv small">${SCHEDULE_II_FIELDS.map(([k, label]) => html`<dt>${label.replace(/^\d+\. /, '')}</dt><dd>${rec.scheduleII[k]}</dd>`)}</dl>
-        </section>
-        <section class="card"><h3>Label (Reg 6)</h3><dl class="kv small">${Object.entries(rec.label).map(([k, v]) => html`<dt>${k.replace(/([A-Z])/g, ' $1').toLowerCase()}</dt><dd>${v}</dd>`)}</dl></section>
-        ${cancellable ? html`<button class="btn danger" data-act="donor.cancel" data-id="${l.id}">Cancel this pickup</button>` : ''}
-      </div>
-    </div></div>`;
+    <div class="row between"><button class="btn sm ghost" data-act="donor.back">&larr; All listings</button>${statusChip(l.status)}</div>
+    ${otpRes.data ? html`<section class="card hl"><h3>Give the courier this code</h3><p class="small">${otpRes.data.courier} is at your door. Share it <strong>only after</strong> they have checked the temperature and sealed the containers.</p><div class="otp">${otpRes.data.otp}</div></section>` : ''}
+    <section class="card"><h2>${l.title}</h2>
+      <dl class="kv"><dt>Quantity</dt><dd>${l.portions} portions (about ${l.qtyKg} kg)</dd>
+        ${l.prep.cookedAt ? html`<dt>Cooked</dt><dd>${fmtTime(l.prep.cookedAt)}, ${l.prep.holding.replace('_', '-')}</dd>` : html`<dt>Use-by</dt><dd>${fmtDateTime(l.prep.useBy)}</dd>`}
+        <dt>Courier</dt><dd>${a ? s.couriers[a.courierId].name : 'Not yet assigned'}</dd><dt>Going to</dt><dd>${hub ? hub.name : 'Not yet decided'}</dd></dl>
+      ${[LS.IN_TRANSIT, LS.AT_HUB, LS.DELIVERED, LS.CLOSED].includes(l.status) ? html`<div style="margin-top:12px">${banner('good', 'Custody moved to the courier. Your declaration covers the food up to this moment.', 'Handed over.')}</div>` : ''}
+    </section>
+    ${clockCard(l, s.clock.now)}
+    <section class="card">
+      <details class="fold"><summary>Why it was accepted</summary>
+        <div class="row">${chip('Verdict: ' + t.verdict.replace('_', ' '), t.verdict === 'reject' ? 'red' : t.verdict === 'review' ? 'amber' : 'green')}${riskChip(t.risk)}</div>
+        <ul class="small">${t.reasons.map((r) => html`<li class="${r.level === 'reject' ? 'strong' : ''}">${r.level === 'reject' ? '✗ ' : r.level === 'warn' ? '! ' : '· '}${r.text}</li>`)}</ul>
+        ${t.conditions.length ? html`<h4>Conditions</h4><ul class="small">${t.conditions.map((c) => html`<li>${c}</li>`)}</ul>` : ''}
+        ${t.ai ? html`<h4>Photo check <span class="muted small">(${t.ai.provider}; it can reject or flag, never approve)</span></h4><ul class="small">${t.ai.checks.map((c) => html`<li>${c.status === 'pass' ? '✓' : c.status === 'flag' ? '!' : '✗'} ${c.label}: ${c.detail}</li>`)}</ul><p class="small muted">${t.ai.disclaimer}</p>` : ''}</details>
+      <details class="fold"><summary>What happened</summary>${auditList(forListing(s, l.id), s, { max: 30 })}</details>
+      <details class="fold"><summary>Custody record</summary>
+        <p class="small muted">Evidence of who held the food, when and at what temperature. It does not transfer legal liability.</p>
+        <div class="small row">${rec.scheduleII.status === 'locked' ? chip('Locked ' + fmtTime(rec.scheduleII.lockedAt), 'green') : chip('Draft until custody transfers', 'muted')}</div>
+        <dl class="kv small">${SCHEDULE_II_FIELDS.map(([k, label]) => html`<dt>${label.replace(/^\d+\. /, '')}</dt><dd>${rec.scheduleII[k]}</dd>`)}</dl></details>
+      <details class="fold"><summary>Label</summary><dl class="kv small">${Object.entries(rec.label).map(([k, v]) => html`<dt>${k.replace(/([A-Z])/g, ' $1').toLowerCase()}</dt><dd>${v}</dd>`)}</dl></details>
+    </section>
+    ${cancellable ? html`<div><button class="btn danger" data-act="donor.cancel" data-id="${l.id}">Cancel this pickup</button></div>` : ''}
+  </div>`;
 }
 
 // ---------- new listing: Tier 1 ----------
@@ -114,8 +98,8 @@ function newT1(s, d) {
   const dr = ui.draft.listing;
   const tpl = dr && d.templates.find((t) => t.id === dr.tplId);
   return html`<div class="stack">
-    <div class="card"><h3>List surplus in under 30 seconds</h3>
-      <p class="muted small">Pick a saved dish, confirm the quantity and when it was cooked, accept the declaration. Triage runs instantly.</p>
+    <div class="card"><h3>What are you sharing?</h3>
+      <p class="muted small">Pick a saved dish, then confirm the quantity and when it was cooked.</p>
       <div class="tplgrid">${d.templates.map((t) => html`<div class="item ${dr?.tplId === t.id ? 'sel' : ''}" data-act="donor.tpl" data-id="${t.id}" tabindex="0" role="button">${t.title}<small>${catLabel(t.category).split(' (')[0]}</small></div>`)}</div>
       ${d.recurring.length ? html`<div class="row" style="margin-top:10px"><span class="muted small">Recurring slot:</span>${d.recurring.map((r) => html`<button class="btn sm" data-act="donor.recurring" data-id="${r.id}">${r.label}: list now</button>`)}</div>` : ''}
       ${menuEditor(d)}
@@ -152,7 +136,7 @@ function newT2(s, d) {
   const dr = (ui.draft.t2 ||= t2Defaults());
   const photos = dr.photos;
   return html`<form class="stack" data-form="t2" autocomplete="off">
-    ${banner('warn', html`Households and small firms can donate <strong>factory-sealed, labelled packaged food only</strong>. Cooked or perishable food is refused: it must come from a registered source (Reg 5(1)), and there is no temperature history for home kitchens.`, 'Tier 2 restriction.')}
+    ${banner('info', html`Households and small firms can share <strong>factory-sealed, labelled packaged food only</strong>. Cooked or perishable food is not accepted.`)}
     <div class="card"><h3>1. What are you donating?</h3>
       <div class="field"><label for="t2c">Category</label><select id="t2c" data-bind="t2.category">${Object.entries(CATEGORIES).map(([k, c]) => html`<option value="${k}" ${dr.category === k ? 'selected' : ''}>${c.label}${c.tier2 ? '' : ' (not allowed for Tier 2)'}</option>`)}</select></div>
       <div class="cols2"><div class="field"><label for="t2t">Item name</label><input id="t2t" type="text" data-bind="t2.title" value="${dr.title}" placeholder="e.g. Biscuit packs"></div>
@@ -232,8 +216,8 @@ export function refreshPreview() {
 // ---------- records ----------
 function recordsTab(s, d) {
   const rows = Object.values(s.listings).filter((l) => l.donorId === d.id && l.scheduleII?.lockedAt).sort((a, b) => b.createdAt - a.createdAt);
-  return html`<div class="stack"><div class="row between"><h3 style="margin:0">Locked Schedule-II records</h3><button class="btn sm" data-act="donor.csv" ${rows.length ? '' : 'disabled'}>Download CSV</button></div>
-    <p class="muted small">FSS (Recovery and Distribution of Surplus Food) Regulations 2019, Reg 7: both donor and distribution organisation must keep these 12 items. They are generated automatically when custody transfers.</p>
+  return html`<div class="stack"><div class="row between"><h3 style="margin:0">Your records</h3><button class="btn sm" data-act="donor.csv" ${rows.length ? '' : 'disabled'}>Download CSV</button></div>
+    <p class="muted small">The law asks you to keep these records. They are filled in automatically when the courier takes custody.</p>
     ${rows.length ? html`<div class="tblwrap card"><table class="tbl"><thead><tr><th>Lot</th><th>Item</th><th>Qty</th><th>Temp</th><th>Hash</th></tr></thead><tbody>${rows.map((l) => {
       const a = Object.values(s.assignments).find((x) => x.listingId === l.id && x.custody);
       return html`<tr><td class="mono">${l.lotNo}</td><td>${l.title}</td><td>${l.portions}</td><td>${a?.pickupTempC != null ? a.pickupTempC + ' C' : 'ambient'}</td><td class="mono">${l.scheduleII.lockedHash.slice(0, 10)}…</td></tr>`;
@@ -243,8 +227,8 @@ function recordsTab(s, d) {
 export function render(s) {
   const d = s.donors[ui.donorId];
   const tab = ui.tab.donor;
-  return html`<div class="stack phone" style="max-width:980px">${header(s, d)}
-    <div class="seg" role="tablist">${[['listings', 'Listings'], ['new', 'New listing'], ['records', 'Records']].map(([k, t]) => html`<button role="tab" class="${tab === k ? 'on' : ''}" data-act="donor.tab" data-t="${k}">${t}</button>`)}</div>
+  return html`<div class="stack page">${header(s, d)}
+    <div class="tabs" role="tablist">${[['listings', 'Listings'], ['new', 'New listing'], ['records', 'Records']].map(([k, t]) => html`<button role="tab" class="${tab === k ? 'on' : ''}" data-act="donor.tab" data-t="${k}">${t}</button>`)}</div>
     ${tab === 'listings' ? listingsTab(s, d) : tab === 'new' ? newTab(s, d) : recordsTab(s, d)}</div>`;
 }
 export const afterRender = () => { if (ui.tab.donor === 'new') refreshPreview(); };
@@ -281,6 +265,8 @@ registerActions({
     const t = getState().donors[ui.donorId].templates.find((x) => x.id === el.dataset.id);
     ui.draft.listing = { tplId: t.id, portions: t.portions, cookedMinAgo: 40, holding: t.holding, donorProbeC: t.holding === 'hot_held' ? 66 : t.holding === 'chilled' ? 3 : null, containerMode: 'platform', pickupWithinMin: 45, flags: {}, attest: false };
     if (!['rice_dish', 'dal_curry', 'dairy_sweet', 'egg_meat_fish', 'cold_only', 'roti_dry'].includes(t.category)) ui.draft.listing.containerMode = 'none';
+    // a new deployment starts with no returnable containers: until ops issues some, cooked food goes in the donor's own certified packaging
+    else if (!isDemo() && !Object.values(getState().containers).some((c) => c.holder.id === ui.donorId && c.state === 'clean_with_donor')) ui.draft.listing.containerMode = 'own_certified';
     refresh();
   },
   'donor.recurring': (el) => {

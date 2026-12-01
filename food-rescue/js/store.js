@@ -121,6 +121,14 @@ export async function sim(path, body) {
 }
 
 // ---------- session ----------
+let stats = null; // /api/stats: totals shown on the front page
+export const getStats = () => stats;
+export async function loadStats() {
+  const r = await api('GET', '/stats');
+  stats = r.ok ? r : null;
+  return stats;
+}
+
 export async function loadConfig() {
   const r = await api('GET', '/config');
   cfg = r.ok ? r : null;

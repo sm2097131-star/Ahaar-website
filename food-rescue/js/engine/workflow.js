@@ -268,7 +268,7 @@ export function banCourier(s, courierId, ban, by, now) {
 export const photoAgeSec = (s, ph, now) => Math.abs(now - ph.capturedAt) / 1000 / (s.clock.running ? Math.max(1, s.clock.speed) : 1);
 
 function storePhoto(s, p, by, now) {
-  s.photos[p.id] = { id: p.id, source: p.source, capturedAt: p.capturedAt, readingC: p.readingC ?? null, subject: p.subject, thumb: p.thumb || null, by, at: now };
+  s.photos[p.id] = { id: p.id, source: p.source, capturedAt: p.capturedAt, readingC: p.readingC ?? null, subject: p.subject, thumb: p.thumb || null, stored: !!p.stored, sha256: p.sha256 || null, by, at: now };
   const ids = Object.keys(s.photos);
   if (ids.length > 36) for (const id of ids.slice(0, ids.length - 36)) s.photos[id].thumb = null;
 }
@@ -321,9 +321,11 @@ export function gateSubmit(s, aid, step, p, now, opts = {}) {
       const tempC = Number(p.tempC);
       if (!Number.isFinite(tempC)) fail('TEMP_REQUIRED', 'Enter the numeric reading from the thermometer.');
       const ph = p.photo;
-      if (!ph || ph.source !== 'live') fail('PHOTO_NOT_LIVE', 'A live in-app photo of the thermometer next to the sealed container is required. Gallery uploads are rejected.', { log: { source: ph?.source } });
+      // Live mode takes only photos the server received from the in-app camera (ph.stored); the demo camera's drawn photos are for demo mode.
+      if (!ph || ph.source !== 'live' || (s.meta?.mode === 'live' && !ph.stored)) fail('PHOTO_NOT_LIVE', 'A live in-app photo of the thermometer next to the sealed container is required. Gallery uploads are rejected.', { log: { source: ph?.source, stored: !!ph?.stored } });
       if (photoAgeSec(s, ph, now) > S.photoMaxAgeSec) fail('PHOTO_STALE', 'The photo is too old. Take a new one.', { log: { ageSec: Math.round(photoAgeSec(s, ph, now)) } });
-      if (ph.readingC == null || Math.abs(ph.readingC - tempC) > 0.2) {
+      // A camera photo kept by the server cannot be read by a machine: the typed reading stands, the photo is kept as evidence, and the hub measures again on arrival.
+      if (!ph.stored && (ph.readingC == null || Math.abs(ph.readingC - tempC) > 0.2)) {
         g.mismatches += 1;
         gateLog(s, a, l, step, false, { code: 'PHOTO_READING_MISMATCH', typed: tempC, inPhoto: ph.readingC, n: g.mismatches }, now, opts);
         if (g.mismatches >= 3) flagCourier(s, c.id, 'PHOTO_READING_MISMATCH', l.id, a.id, now, `Typed ${tempC} C but the photo shows ${ph.readingC} C (3rd time).`);
@@ -331,7 +333,7 @@ export function gateSubmit(s, aid, step, p, now, opts = {}) {
       }
       storePhoto(s, { ...ph, subject: 'thermometer' }, c.id, now);
       const ev = evaluatePickupTemp(l, tempC, s.env.ambientC);
-      g.step3 = { pass: ev.result !== 'fail', tempC, evaluation: ev, photoId: ph.id, instrument: p.instrument || 'ir', at: now };
+      g.step3 = { pass: ev.result !== 'fail', tempC, evaluation: ev, photoId: ph.id, photoSha256: ph.sha256 || undefined, readingChecked: ph.stored ? 'typed_only' : 'photo', instrument: p.instrument || 'ir', at: now };
       if (ev.outlier) openTicket(s, 'TEMP_OUTLIER', { listingId: l.id, assignmentId: a.id, courierId: c.id }, `Reading ${tempC} C is far from the donor's declared probe (${l.prep.donorProbeC ?? 'n/a'} C).`, now);
       if (ev.result === 'fail') {
         gateLog(s, a, l, step, false, { code: ev.code, tempC }, now, opts);
@@ -367,7 +369,7 @@ export function gateSubmit(s, aid, step, p, now, opts = {}) {
     return completeCustody(s, a, l, c, now, opts);
   }
   g.done = step;
-  gateLog(s, a, l, step, true, step === 3 ? { tempC: g.step3.tempC, waived: g.step3.waived, conditional: g.step3.conditional } : {}, now, opts);
+  gateLog(s, a, l, step, true, step === 3 ? { tempC: g.step3.tempC, waived: g.step3.waived, conditional: g.step3.conditional, photoId: g.step3.photoId, photoSha256: g.step3.photoSha256, readingChecked: g.step3.readingChecked } : {}, now, opts);
   return { step, done: g.done, gate: g };
 }
 
@@ -550,7 +552,7 @@ export function hubConfirm(s, aid, p, now) {
   const hub = s.hubs[a.hubId];
   if (a.hubOtp.attempts >= CFG.otp.maxAttempts) throw new ApiError(423, 'OTP_LOCKED', 'Too many wrong OTPs.');
   const ph = p.photo;
-  if (!ph || ph.source !== 'live') throw new ApiError(422, 'PHOTO_NOT_LIVE', 'A live photo of the sealed containers placed at the hub is required.');
+  if (!ph || ph.source !== 'live' || (s.meta?.mode === 'live' && !ph.stored)) throw new ApiError(422, 'PHOTO_NOT_LIVE', 'A live photo of the sealed containers placed at the hub is required.');
   if (photoAgeSec(s, ph, now) > S.photoMaxAgeSec) throw new ApiError(422, 'PHOTO_STALE', 'Photo is too old. Take a new one.');
   if (sha256(String(p.otp) + ':' + a.id) !== a.hubOtp.hash) {
     a.hubOtp.attempts += 1;
@@ -588,7 +590,7 @@ export function hubConfirm(s, aid, p, now) {
     s.billing.csrPool.spent += csr;
   }
   const rec = buildScheduleII(s, l, a, hub);
-  append(s, { type: 'DELIVERED', actor: { role: 'courier', id: c.id }, listingId: l.id, assignmentId: a.id, geo: { ...c.loc }, data: { hubId: hub.id, checks, payout: a.payout.status, portions: l.portions, scheduleII: rec.distributionDate } }, now);
+  append(s, { type: 'DELIVERED', actor: { role: 'courier', id: c.id }, listingId: l.id, assignmentId: a.id, geo: { ...c.loc }, data: { hubId: hub.id, checks, payout: a.payout.status, portions: l.portions, scheduleII: rec.distributionDate, receiptPhotoId: ph.id, receiptPhotoSha256: ph.sha256 || undefined } }, now);
   notify(s, 'donor', l.donorId, `Delivered to ${hub.name}: ${l.portions} portions of ${l.title}.`, now);
   return a;
 }

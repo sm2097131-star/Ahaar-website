@@ -75,13 +75,17 @@ export function createHub(s, p, secret, center) {
 }
 
 // ---------- ops approvals (each writes the audit chain) ----------
-export function approveCourier(s, courierId, approve, by, now) {
+// The courier's type decides what they may carry: cooked, time-critical food needs a paid or NGO courier; volunteers carry sealed and dry goods.
+export const COURIER_CLASSES = ['volunteer', 'ngo_team', 'paid_fleet'];
+export function approveCourier(s, courierId, approve, by, now, cls) {
   const c = s.couriers[courierId];
   if (!c || c.virtual) throw new ApiError(404, 'NOT_FOUND', 'Courier not found');
+  if (cls !== undefined && cls !== null && cls !== '' && !COURIER_CLASSES.includes(cls)) throw new ApiError(400, 'BAD_CLASS', 'Courier type must be volunteer, ngo_team or paid_fleet.');
+  if (cls) c.class = cls;
   c.trainingDone = !!approve;
   c.approval = approve ? 'approved' : 'rejected';
   if (!approve) c.status = 'offline';
-  append(s, { type: approve ? 'COURIER_APPROVED' : 'COURIER_APPROVAL_REVOKED', actor: { role: 'ops', id: by }, data: { courierId } }, now);
+  append(s, { type: approve ? 'COURIER_APPROVED' : 'COURIER_APPROVAL_REVOKED', actor: { role: 'ops', id: by }, data: { courierId, class: c.class } }, now);
   return c;
 }
 
@@ -149,4 +153,50 @@ export function addPartner(s, p, by, now) {
   s.partners[id] = { id, name, type, loc: parseLoc(p) };
   append(s, { type: 'PARTNER_ADDED', actor: { role: 'ops', id: by }, data: { partnerId: id, name } }, now);
   return s.partners[id];
+}
+
+// The registered organisation printed on every record (Schedule II) and the diversion report.
+export function setOrg(s, p, by, now) {
+  s.org = {
+    name: need(p.name, 'Organisation name', 90),
+    address: need(p.address, 'Registered address', 160),
+    registration: text(p.registration, 60) || null,
+    note: text(p.note, 240) || s.org.note,
+  };
+  append(s, { type: 'ORG_UPDATED', actor: { role: 'ops', id: by }, data: { name: s.org.name } }, now);
+  return s.org;
+}
+
+export function removePartner(s, partnerId, by, now) {
+  if (!s.partners[partnerId]) throw new ApiError(404, 'NOT_FOUND', 'Partner not found');
+  if (Object.keys(s.partners).length <= 1) throw new ApiError(409, 'LAST_PARTNER', 'Keep at least one diversion partner: unsafe food needs somewhere to go.');
+  const name = s.partners[partnerId].name;
+  delete s.partners[partnerId];
+  append(s, { type: 'PARTNER_REMOVED', actor: { role: 'ops', id: by }, data: { partnerId, name } }, now);
+  return { removed: partnerId };
+}
+
+// Returnable, QR-tracked food containers: ops hands a set to a donor (a new live deployment starts with none).
+export const CONTAINER_KINDS = { gastronorm_pan: { prefix: 'GN', capacityKg: 8 }, thermal_tote: { prefix: 'TT', capacityKg: 20 } };
+export function issueContainers(s, p, by, now) {
+  const d = s.donors[p.donorId];
+  if (!d) throw new ApiError(404, 'NOT_FOUND', 'Donor not found');
+  const kind = CONTAINER_KINDS[p.kind] ? p.kind : null;
+  if (!kind) throw new ApiError(400, 'BAD_KIND', 'Kind must be gastronorm_pan or thermal_tote.');
+  const count = Math.round(Number(p.count));
+  if (!(count >= 1 && count <= 50)) throw new ApiError(400, 'BAD_COUNT', 'Issue between 1 and 50 containers at a time.');
+  const { prefix, capacityKg } = CONTAINER_KINDS[kind];
+  const ids = [];
+  let n = Object.keys(s.containers).length;
+  for (let i = 0; i < count; i++) {
+    let id;
+    do { n += 1; id = `${prefix}-${String(n).padStart(3, '0')}`; } while (s.containers[id]);
+    s.containers[id] = {
+      id, kind, capacityKg, qrPayload: `AHR-CONT|${id}`, state: 'clean_with_donor', holder: { kind: 'donor', id: d.id },
+      depositInr: CFG.billing.depositPerContainerInr, cycles: 0, lastWash: null, sealNo: null, listingId: null, history: [{ at: now, event: 'issued', donorId: d.id }],
+    };
+    ids.push(id);
+  }
+  append(s, { type: 'CONTAINERS_ISSUED', actor: { role: 'ops', id: by }, data: { donorId: d.id, kind, count, ids } }, now);
+  return { issued: ids };
 }

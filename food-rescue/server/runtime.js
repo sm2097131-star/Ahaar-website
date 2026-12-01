@@ -10,10 +10,16 @@ import { MIN } from '../js/util.js';
 globalThis.__AHAAR_SHA256 = (msg) => createHash('sha256').update(msg, 'utf8').digest('hex');
 
 export class Runtime {
-  constructor({ store, mode, log = console }) {
+  // safeguard(reason) copies the database somewhere safe and returns the file name (or null); metrics is optional.
+  constructor({ store, mode, log = console, safeguard = null, metrics = null, saveEveryMs = 5000 }) {
     this.store = store;
     this.mode = mode;
     this.log = log;
+    this.safeguard = safeguard;
+    this.metrics = metrics;
+    this.saveEveryMs = saveEveryMs;
+    this.lastPersistMs = 0;
+    this.fullVerifyEveryMs = 60_000; // a complete re-check of the in-memory chain at least this often, even when only new entries are appended
     this.state = null;
     this.rev = 1;
     this.dirty = false;
@@ -27,8 +33,11 @@ export class Runtime {
   init() {
     const row = this.store.loadState();
     if (row) {
-      const s = JSON.parse(row.json);
-      if (s?.meta?.version === 1 && (s.meta.mode || 'demo') === this.mode) {
+      let s = null;
+      let why = '';
+      try { s = JSON.parse(row.json); } catch (e) { why = `the stored state is unreadable (${e.message})`; }
+      if (s && !(s?.meta?.version === 1 && (s.meta.mode || 'demo') === this.mode)) { why = 'the stored state does not match this mode or version'; s = null; }
+      if (s) {
         this.state = s;
         this.rev = row.rev + 1;
         this.mirrored = this.store.auditCount();
@@ -36,7 +45,13 @@ export class Runtime {
         this.log.info?.(`[state] restored: ${Object.keys(s.listings).length} listings, ${s.audit.length} audit entries`);
         return;
       }
-      this.log.warn?.('[state] stored snapshot does not match this mode/version: starting fresh');
+      // Never throw data away silently: copy the database first. Live data is never replaced by an empty world automatically.
+      let copy = null;
+      try { copy = this.safeguard?.('before-reset') ?? null; } catch (e) { this.log.error?.('[state] could not back up before reset:', e); }
+      if (this.mode === 'live') {
+        throw new Error(`Refusing to start: ${why}. ${copy ? `A copy of the database was saved to ${copy}.` : 'No backup could be made.'} Restore a backup or move the database file aside to start empty.`);
+      }
+      this.log.warn?.(`[state] ${why}: starting fresh${copy ? ` (old database copied to ${copy})` : ''}`);
       this.store.clearState();
     }
     this.state = this.mode === 'live' ? createEmptyState(Date.now()) : createSeed();
@@ -84,12 +99,20 @@ export class Runtime {
     }
   }
 
-  // Cached full-chain verification (re-run only when the log changes or the tamper demo is toggled).
+  // Chain verification, cached. When entries were only appended since the last good check, just the new ones are hashed (the cost of a
+  // check no longer grows with history: measured 469 ms for 72,000 entries before, a few microseconds per new entry now). The whole chain
+  // is re-verified from scratch at least every fullVerifyEveryMs, after any demo tamper toggle, and by POST /ops/audit/verify.
   chain() {
     const a = this.state.audit;
-    const key = `${a.length}:${a.length ? a[a.length - 1].hash : ''}:${this.state.env.tamper ? 't' : ''}`;
-    if (this.chainCache.key !== key) this.chainCache = { key, value: verifyChain(a) };
-    return this.chainCache.value;
+    const tail = a.length ? a[a.length - 1].hash : '';
+    const key = `${a.length}:${tail}:${this.state.env.tamper ? 't' : ''}`;
+    const c = this.chainCache;
+    if (c.key === key) return c.value;
+    const now = Date.now();
+    const extend = c.value?.ok && !this.state.env.tamper && c.length > 0 && c.length <= a.length && a[c.length - 1].hash === c.head && now - c.fullAt < this.fullVerifyEveryMs;
+    const value = extend ? verifyChain(a, c.length, c.head) : verifyChain(a);
+    this.chainCache = { key, value, length: a.length, head: value.ok ? value.head : null, fullAt: extend ? c.fullAt : now };
+    return value;
   }
   invalidateChain() { this.chainCache = { key: '', value: null }; }
 
@@ -122,7 +145,8 @@ export class Runtime {
       this.dirty = true;
     }
     this.mirror();
-    if (this.dirty && wall - this.lastSaveAt >= 5000) this.persist();
+    // Saving serialises the whole state on the event loop, so the gap grows with the cost: saving never takes more than about 4% of the time.
+    if (this.dirty && wall - this.lastSaveAt >= Math.max(this.saveEveryMs, Math.ceil(this.lastPersistMs * 25))) this.persist();
   }
 
   // Advance the simulated clock by hand (demo only). Always bumps the revision.
@@ -133,12 +157,18 @@ export class Runtime {
 
   persist(force = false) {
     if (!force && !this.dirty) return;
+    const t0 = performance.now();
     try {
       this.mirror(); // before the snapshot, so the mirror is never behind it
-      this.store.saveState(JSON.stringify(this.state), this.rev);
+      const json = JSON.stringify(this.state);
+      this.store.saveState(json, this.rev);
       this.dirty = false;
       this.lastSaveAt = Date.now();
+      this.lastPersistMs = performance.now() - t0;
+      this.metrics?.time('persist', this.lastPersistMs);
+      this.metrics?.gauge('stateBytes', Buffer.byteLength(json));
     } catch (e) {
+      this.metrics?.inc('persistFailures');
       this.log.error?.('[state] save failed:', e);
     }
   }

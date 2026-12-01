@@ -14,9 +14,10 @@ export function append(state, entry, now) {
   return body;
 }
 
-export function verifyChain(log) {
-  let prev = GENESIS;
-  for (let i = 0; i < log.length; i++) {
+// Verify the whole log, or only the entries from index `from` on when the caller already trusts the first `from` entries
+// and passes the hash of the last of them as `prev` (used by the server to avoid re-hashing a long history on every change).
+export function verifyChain(log, from = 0, prev = GENESIS) {
+  for (let i = from; i < log.length; i++) {
     const { hash, ...rest } = log[i];
     if (rest.prevHash !== prev) return { ok: false, brokenAt: i, seq: log[i].seq, reason: 'previous-hash mismatch (entry removed or reordered)' };
     if (sha256(prev + stableStringify(rest)) !== hash) return { ok: false, brokenAt: i, seq: log[i].seq, reason: 'content hash mismatch (entry edited)' };

@@ -11,6 +11,7 @@ export const STATUS = {
 };
 export const ASSIGN_LABEL = { OFFERED: 'Offered', ACCEPTED: 'Accepted', EN_ROUTE: 'En route', AT_PICKUP: 'At pickup', IN_TRANSIT: 'In transit', AT_HUB: 'At hub', DELIVERED: 'Delivered', DECLINED: 'Declined', EXPIRED: 'Timed out', SUPERSEDED: 'Superseded', FAILED: 'Failed' };
 
+export const logoSvg = html`<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="var(--green)"/><path d="M8 17h16a8 8 0 0 1-16 0z" fill="#fff"/><path d="M10 14c1-3 3-4 6-4s5 1 6 4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/><circle cx="16" cy="8" r="1.6" fill="var(--saffron)"/></svg>`;
 export const chip = (text, kind = 'muted', title = '') => html`<span class="chip ${kind}" title="${title}">${text}</span>`;
 export const statusChip = (st) => chip(...(STATUS[st] || [st, 'muted']));
 export const tierChip = (t) => chip(t === 1 ? 'Tier 1' : 'Tier 2', t === 1 ? 'green' : 'amber');

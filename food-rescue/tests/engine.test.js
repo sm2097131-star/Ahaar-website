@@ -569,4 +569,4 @@ document.title = `TESTS ${pass}/${results.length}`;
 document.getElementById('out').innerHTML = results
   .map((r) => `<div class="row"><span class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'}</span> ${r.name}${r.ok ? '' : `<pre>${r.err.replace(/[<&]/g, (c) => ({ '<': '&lt;', '&': '&amp;' })[c])}</pre>`}</div>`)
   .join('');
-window.__TESTS = { pass, total: results.length, failed: results.filter((r) => !r.ok).map((r) => r.name) };
+window.__TESTS = { pass, total: results.length, failed: results.filter((r) => !r.ok).map((r) => r.name), names: results.map((r) => r.name) };
