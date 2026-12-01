@@ -52,8 +52,7 @@ export function configWarnings(cfg) {
   return out;
 }
 
-export function createApp({ cfg, store, rt, log = console }) {
-  const limiter = new RateLimiter();
+export function createApp({ cfg, store, rt, log = console, limiter = new RateLimiter() }) {
   const metrics = (rt.metrics ||= new Metrics());
   const appKey = loadAppKey(store, cfg.secretKey);
   const csrfFor = (tokenHash) => csrfToken(appKey, tokenHash);
@@ -137,6 +136,7 @@ export function createApp({ cfg, store, rt, log = console }) {
 
   route('GET', '/config', { auth: false }, () => ({
     ok: true, mode: cfg.mode, brand: BRAND, city: CITY, openRegistration: cfg.openRegistration,
+    serverless: !!cfg.serverless, pollMs: cfg.serverless ? 5000 : 1000,
     operatorName: cfg.operatorName, contactEmail: cfg.contactEmail, legalReviewed: cfg.legalReviewed, photoKeepDays: cfg.photoKeepDays, ops2fa: cfg.requireOps2fa,
     demoPassword: demo ? cfg.demoPassword : undefined,
     demoAccounts: demo ? store.demoUsers().map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actor_id })) : [],
@@ -507,6 +507,7 @@ export function createApp({ cfg, store, rt, log = console }) {
 
   // Consistent copy of the database in the backup folder (the file name is returned, never the server's path).
   route('POST', '/admin/backup', { roles: ['ops'] }, () => {
+    if (store.managedBackups) throw new HttpError(501, 'MANAGED_BACKUP', 'Database backups are managed by the PostgreSQL provider.');
     const r = backupNow('manual');
     return { ok: true, file: basename(r.file), bytes: r.bytes, kept: r.kept };
   });

@@ -1,6 +1,6 @@
 # Putting Ahaar on the internet
 
-The site has two parts that must run together: the pages people open, and a server that holds the data, the clock and the dispatch loop. The server needs a host that keeps one program running and keeps a disk. Vercel, Netlify and GitHub Pages can only serve the pages, so on those the site runs as a private demo inside each visitor's browser (nothing is shared between people). A real, shared site needs one of the options below.
+The site has two parts: static pages and a server that holds data and dispatch state. Render and a VPS run the existing long-lived SQLite server. Vercel can run the API as short-lived functions with PostgreSQL. Its serverless mode has different limits; see Option D.
 
 ## What you need first
 
@@ -46,6 +46,24 @@ ahaar.example.com {
 
 Double-click `start-live.cmd` in the `food-rescue` folder, answer the two questions, and open `http://localhost:5173`. Other devices on the same network can reach it only if you start it with `HOST=0.0.0.0`, and phones cannot use the camera over plain `http`. For phones, put an HTTPS tunnel in front (for example a Cloudflare Tunnel or Tailscale Funnel) and set `AHAAR_SECURE_COOKIES=1` and `AHAAR_TRUST_PROXY=1`.
 
+## Option D: Vercel + Neon (shared serverless trial)
+
+1. In Vercel, connect this GitHub repository. Set the project root to `food-rescue` if Vercel opens the parent repository folder. The project runs `npm run build` and publishes only `dist/` plus the API function.
+2. Add Neon from Vercel Marketplace. Choose Singapore to match `vercel.json`. Disable Managed Better Auth and Realtime; Ahaar already has accounts and uses polling.
+3. Add these environment variables to Vercel Production and Preview. Use Vercel's encrypted environment-variable form. Never commit them or paste them into chat:
+   * `DATABASE_URL`: Neon pooled PostgreSQL connection string.
+   * `AHAAR_ADMIN_EMAIL`: your ops sign-in email.
+   * `AHAAR_ADMIN_PASSWORD`: a strong password of at least 12 characters.
+   * `AHAAR_SECRET_KEY`: a random secret of at least 32 bytes. Keep it stable; changing it breaks existing ops authenticator secrets.
+   * `AHAAR_OPERATOR_NAME` and `AHAAR_CONTACT_EMAIL`: real service contact details.
+4. Deploy. Check `https://your-site/api/health`; `ok` must be `true`. Sign in as ops, enable two-step sign-in, then approve accounts and hubs.
+
+To rehearse locally against an isolated database, set `DATABASE_URL`, `AHAAR_ADMIN_PASSWORD`, and `AHAAR_SECRET_KEY`, then run `npm run rehearse:vercel` and open `http://127.0.0.1:5173`. Do not point this rehearsal at production data.
+
+To copy an existing **live** SQLite database, set `AHAAR_MODE=live` and `DATABASE_URL`, then run `npm run migrate:postgres -- "path-to-ahaar-live.db"` once. The script refuses a non-empty PostgreSQL target or a state from the wrong mode. It leaves the SQLite source untouched. Do not copy demo data into a live deployment.
+
+Vercel requests use a PostgreSQL transaction and a shared advisory lock, so simultaneous requests cannot overwrite the same state. The lock serializes API work for one city. The app polls every five seconds, and `/api/events` is disabled because functions do not hold long-lived streams. Clock checks and stale-record cleanup run when requests arrive, so no work runs while the site is idle. Photos remain in PostgreSQL and are removed after the configured retention period. Vercel filesystem backups do not apply; use Neon backups and point-in-time recovery. The ops backup button is disabled on this hosting mode.
+
 ## First sign-in: set the site up (about 10 minutes)
 
 Sign in as ops with the admin email and password. **First, open the account page and turn on two-step sign-in** (scan the code with an authenticator app, enter the 6-digit code). Until it is on, ops cannot change anything. Then the Live page shows a checklist titled "Before the first pickup":
@@ -67,14 +85,14 @@ Send people the site address. Kitchens, couriers and hubs each choose "Create an
 ## Keeping it running
 
 * **Health:** `GET /api/health` for an uptime monitor. `GET /api/admin/metrics` (ops) shows traffic, timings, state size and memory.
-* **Backups:** automatic every hour (`AHAAR_BACKUP_EVERY_MIN`), 24 kept. Ops can also take one on demand: `POST /api/admin/backup`. To restore, stop the server, copy a backup over `ahaar-live.db` in the data folder, delete the `-wal` and `-shm` files next to it, start again.
-* **Forgot the ops password:** on the server, `node scripts/admin.mjs reset-password you@example.com --live`.
+* **Backups:** SQLite hosting backs up every hour (`AHAAR_BACKUP_EVERY_MIN`), 24 kept. Ops can also take one on demand: `POST /api/admin/backup`. Vercel hosting uses Neon backups and point-in-time recovery instead.
+* **Forgot the ops password:** on SQLite hosting, run `node scripts/admin.mjs reset-password you@example.com --live`. On PostgreSQL, set `DATABASE_URL` and run `npm run admin:postgres -- reset-password you@example.com` in a trusted terminal; it asks for the password without echoing it.
 * **Updating:** Render and most hosts redeploy when you push to GitHub. The data stays on the disk.
 * **Photos:** evidence photos are deleted after 90 days (`AHAAR_PHOTO_DAYS`); the record keeps their hashes.
 
 ## Limits to know about
 
-* One server process holds all the state. That suits one city cluster; the reports in `reports/` give measured figures and the point at which finished work should be archived.
+* One shared city state is protected by a database lock. This is a small-trial design, not a high-throughput multi-city architecture; the reports in `reports/` give measured figures and the point at which finished work should be archived.
 * There is no email or SMS yet: couriers see offers while the app is open, and the offer lasts two minutes. Passwords cannot be reset by email; use the recovery tool above.
 * The privacy notice and terms are template text. Have a lawyer review them, then set `AHAAR_LEGAL_REVIEWED=1`.
 * A photo from the in-app camera is stored with the server's timestamp and hash, but a machine cannot read the thermometer in it. The reading is typed by the courier and checked again by the hub on arrival.

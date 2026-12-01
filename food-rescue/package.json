@@ -8,12 +8,22 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "build": "node scripts/build-static.mjs",
     "start": "node server/index.js",
     "start:live": "node server/index.js --live",
     "dev": "node --watch server/index.js",
     "bench": "node scripts/bench.mjs",
     "report": "node scripts/report.mjs",
     "admin": "node scripts/admin.mjs",
-    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs tests/local-backend.test.mjs tests/hardening.test.mjs tests/live.test.mjs tests/security.test.mjs"
+    "admin:postgres": "node scripts/admin-postgres.mjs",
+    "rehearse:vercel": "node scripts/rehearse-vercel.mjs",
+    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs tests/local-backend.test.mjs tests/hardening.test.mjs tests/live.test.mjs tests/security.test.mjs tests/serverless.test.mjs",
+    "migrate:postgres": "node scripts/migrate-sqlite-to-postgres.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
   }
 }

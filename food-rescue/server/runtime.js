@@ -30,7 +30,7 @@ export class Runtime {
     this.chainCache = { key: '', value: null };
   }
 
-  init() {
+  init({ preserveRevision = false } = {}) {
     const row = this.store.loadState();
     if (row) {
       let s = null;
@@ -39,7 +39,7 @@ export class Runtime {
       if (s && !(s?.meta?.version === 1 && (s.meta.mode || 'demo') === this.mode)) { why = 'the stored state does not match this mode or version'; s = null; }
       if (s) {
         this.state = s;
-        this.rev = row.rev + 1;
+        this.rev = preserveRevision ? row.rev : row.rev + 1;
         this.mirrored = this.store.auditCount();
         this.healAudit();
         this.log.info?.(`[state] restored: ${Object.keys(s.listings).length} listings, ${s.audit.length} audit entries`);

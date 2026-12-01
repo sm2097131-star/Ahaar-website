@@ -92,7 +92,7 @@ export async function fetchState(force = false) {
 let events = null;
 let streamUp = false;
 function openEvents() {
-  if (events || !me || isLocalBackend() || typeof EventSource === 'undefined') return;
+  if (events || !me || cfg?.serverless || isLocalBackend() || typeof EventSource === 'undefined') return;
   events = new EventSource('/api/events');
   events.addEventListener('hello', () => { streamUp = true; });
   events.addEventListener('rev', () => { streamUp = true; fetchState(); });
@@ -106,7 +106,8 @@ function closeEvents() {
 
 export function startPolling() {
   let beat = 0;
-  setInterval(() => { beat += 1; if (!ui.simOffline && !document.hidden && (!streamUp || beat % 15 === 0)) fetchState(); }, 1000);
+  const pollMs = Math.max(1000, Number(cfg?.pollMs) || 1000);
+  setInterval(() => { beat += 1; if (!ui.simOffline && !document.hidden && (!streamUp || beat % 15 === 0)) fetchState(); }, pollMs);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchState(); });
   window.addEventListener('online', () => fetchState(true));
 }
