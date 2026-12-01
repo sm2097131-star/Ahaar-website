@@ -9,7 +9,8 @@ This is a review of the backend as built, not a penetration test by an independe
 | Guessing or stealing passwords | scrypt with a per-user salt and N=2^15; policy against common and self-derived passwords; per-account and per-address sign-in limits with accurate Retry-After; identical response and equal work for unknown accounts; sessions invalidated on password change |
 | Stealing a session | HttpOnly, SameSite=Lax, Secure on HTTPS; only a SHA-256 of the token is stored; 14-day sliding expiry; 10 sessions per account; disabling an account deletes its sessions |
 | Acting as someone else (broken access control) | Role check on every route; ownership checks in the engine; per-role snapshots built from an allow-list of fields; secrets and OTP commitments stripped from every response |
-| Cross-site request forgery | JSON-only mutations, Origin and Sec-Fetch-Site checks, SameSite cookies, no CORS headers |
+| Cross-site request forgery | A per-session token on every change, JSON-only mutations, Origin and Sec-Fetch-Site checks, SameSite cookies, no CORS headers |
+| Stolen ops password | Two-step sign-in (TOTP) required before any ops change in live mode; secrets sealed at rest; a code works once |
 | Malformed or hostile input | Size caps, depth limit, reserved keys dropped, malformed escapes handled, errors never include stack traces (a request id is shown instead) |
 | Abuse and floods | Per-address, per-account and per-action limits; header and request timeouts; capped metrics cardinality; bounded session count |
 | Reading server files over HTTP | Static allow-list (index.html and five folders), dot-segments refused, resolved path must stay under the root |
@@ -38,7 +39,7 @@ Run just now against a freshly started server with seeded demo accounts.
 
 | Check | Expected | Observed | Result |
 |---|---|---|---|
-| Keys, OTP commitments or password hashes in any role snapshot | none; a hub sees only its own key | none (donor: 0, courier: 0, hub: 1, ops: 0 keys) | pass |
+| Keys, OTP commitments or password hashes in any role snapshot | none; a hub sees only its own key | none (donor: 0, courier: 0, hub: 0, ops: 0 keys) | pass |
 | Donor snapshot contains other donors | only the donor's own record | don_banquet | pass |
 | Public health endpoint reveals counts or revisions | ok, mode, uptime only | mode, ok, uptimeSec | pass |
 
@@ -51,7 +52,7 @@ Run just now against a freshly started server with seeded demo accounts.
 | Session cookie flags | HttpOnly; SameSite=Lax; Path=/ | ahaar_sid=<token>; HttpOnly; SameSite=Lax; Path=/; Max-Age=1209600 | pass |
 | Session token stored in the database | only its SHA-256 | hash only | pass |
 | Stored password format | scrypt, N >= 2^15, per-user salt | scrypt$32768$8$1 | pass |
-| Nine wrong passwords for one account | 429 with Retry-After | 429 Retry-After=598 | pass |
+| Nine wrong passwords for one account | 429 with Retry-After | 429 Retry-After=600 | pass |
 
 ### Request integrity
 
@@ -101,7 +102,7 @@ Run just now against a freshly started server with seeded demo accounts.
 | referrer-policy | present | same-origin | pass |
 | cross-origin-opener-policy | present | same-origin | pass |
 | cross-origin-resource-policy | present | same-origin | pass |
-| x-request-id | present | ed721f3a3b34c279 | pass |
+| x-request-id | present | 2d3bd9f69b033e50 | pass |
 
 ### Account lifecycle
 
@@ -116,11 +117,11 @@ Run just now against a freshly started server with seeded demo accounts.
 These are real and are not solved by this pass. They are ordered by how much they matter for a first real deployment.
 
 1. **Photo evidence is stored, not proven.** In live mode the thermometer and sealed-container photos come from the in-app camera (no file picker) and are kept with the server's timestamp and a SHA-256 that goes into the audit log, so they cannot be swapped later and an old photo cannot pass as new. But a machine cannot read the thermometer in the picture, so the courier types the reading (the hub measures again on arrival, and ops can open any photo), and a courier with a modified phone could still upload a faked image. This is still the largest open risk for real food, now narrowed from "anything goes" to "needs deliberate fraud".
-2. **A hub manager's browser holds the hub's key.** It derives the rotating QR and the receipt codes there, so a hub manager (or malware on their device) can mint valid codes for their own hub. Donor handover codes do not have this property: the server computes them and sends one only to the donor, only while the courier is at the door. Moving the hub's codes server-side the same way would close it; the polling response would then need to carry the rotating code.
+2. **Anchoring protects history only if its target is outside the operator's reach.** The server sends the audit head to a URL and/or a file on a schedule and checks each anchor against the log, but if the target is a folder on the same machine, or a service the operator controls, the operator can rewrite both. Point it at something they cannot edit (an object store with retention lock, a third party).
 3. **No password reset by email or SMS.** Account recovery is the operator tool (`scripts/admin.mjs`), which needs shell access. There is no second factor and no sign-in alert.
 4. **Rate-limit state is in memory.** It resets on restart and is not shared between processes. Fine for one process, wrong for several (also the reason the server must stay single-process).
-5. **No CSRF token.** Protection rests on SameSite=Lax, JSON-only bodies, `Origin` and `Sec-Fetch-Site`. That is sound for current browsers; an old browser that sends none of those headers on a cross-site request is the gap.
-6. **The audit chain's head is not anchored outside the server.** Whoever controls the server and database can rewrite the whole chain consistently. The mirror protects against edits in memory and against a damaged snapshot, not against the operator. Publishing the head hash daily to a place the operator cannot edit (another account, a public transparency log) closes this; `GET /api/admin/audit/export` already gives the value.
+5. **Two-step sign-in covers ops only.** Donors, couriers and hubs sign in with a password alone (there is no SMS to send a code), and a lost authenticator needs shell access (`reset-totp`). The sealing key is kept in the database unless `AHAAR_SECRET_KEY` is set.
+6. **Single process.** Rate limits, sessions and the clock live in one process and one SQLite file, so the server cannot be scaled out; `docs/SCALING-PLAN.md` lists what moving to PostgreSQL and Redis involves and what is done so far.
 7. **scrypt settings are the single-lane form.** N=2^15, r=8, p=1 has the memory cost of OWASP's N=2^15 profile but one lane where that profile lists three, chosen so a small host is not starved when several people sign in at once. A larger host should raise `AHAAR_SCRYPT_N` (hashes are upgraded at the next sign-in).
 8. **The CSP allows inline styles** (`style-src 'unsafe-inline'`) because the screens set styles from script. Scripts are restricted to the same origin, so this does not allow script injection, but it is weaker than a nonce-based policy.
 9. **Demo mode publishes its password.** Every demo account uses `demo1234`. Never run demo mode on a public address with real data; the server warns at start.

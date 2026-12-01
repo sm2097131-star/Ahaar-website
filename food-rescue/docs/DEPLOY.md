@@ -17,6 +17,7 @@ The site has two parts that must run together: the pages people open, and a serv
    * `AHAAR_ADMIN_PASSWORD`: 12 or more characters. The server refuses to start with a weak one.
    * `AHAAR_OPERATOR_NAME`: your organisation, named on the privacy notice and terms.
    * `AHAAR_CONTACT_EMAIL`: where people send questions about their data.
+   * `AHAAR_SECRET_KEY` is generated for you by the blueprint. Keep it: changing it makes existing two-step secrets unreadable.
 4. Wait for the deploy to finish, then open the address Render shows you.
 
 For a free throw-away demo instead, choose **Blueprint**, and set "Blueprint file path" to `render-demo.yaml`. Its data resets whenever the service restarts or sleeps.
@@ -47,13 +48,17 @@ Double-click `start-live.cmd` in the `food-rescue` folder, answer the two questi
 
 ## First sign-in: set the site up (about 10 minutes)
 
-Sign in as ops with the admin email and password. The Live page shows a checklist titled "Before the first pickup":
+Sign in as ops with the admin email and password. **First, open the account page and turn on two-step sign-in** (scan the code with an authenticator app, enter the 6-digit code). Until it is on, ops cannot change anything. Then the Live page shows a checklist titled "Before the first pickup":
 
 1. **Setup:** your organisation's name and registered address. They are printed on every record.
 2. **Setup:** add your real composting or biogas partner, then remove the two placeholders. This is where unsafe food goes.
 3. **Accounts:** approve couriers as they register. Choose their type: *NGO team* or *Paid fleet* can carry cooked food; *Volunteer* carries sealed and dry food only.
 4. **Accounts:** verify hubs after you have checked their registrations and visited. A hub cannot open for deliveries before that.
 5. **More, People:** when a kitchen registers, check its FSSAI licence and make it Tier 1. Then **Setup**, "Containers for donors": issue it some returnable containers (or the kitchen can list in its own certified packaging).
+
+## Anchoring the record
+
+The audit record can be checked against copies of its head kept outside the server. Set `AHAAR_ANCHOR_URL` to a service that keeps what it is sent (add `AHAAR_ANCHOR_SECRET` and the service can verify the `X-Ahaar-Signature` header), or `AHAAR_ANCHOR_DIR` to a folder that is synced somewhere the operator cannot edit. The server sends the head once a day in live mode; the ops Audit tab lists each anchor and whether it still matches the log.
 
 ## Getting people on
 

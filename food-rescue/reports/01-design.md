@@ -26,23 +26,24 @@ The engine in `js/engine/`, `js/api.js` and `js/sim.js` is the same code the ori
 
 ## Modules
 
-5,684 lines across the files below.
+6,201 lines across the files below.
 
 | File | Lines | Responsibility |
 |---|---|---|
 | `server/index.js` | 22 | Process entry point: boot, graceful shutdown on SIGINT/SIGTERM, last-resort error handling |
-| `server/config.js` | 60 | Every setting, from environment variables and command-line flags |
-| `server/app.js` | 608 | HTTP routing, sign-in and sessions, role dispatch into the engine, ops endpoints, start-up |
+| `server/config.js` | 70 | Every setting, from environment variables and command-line flags |
+| `server/app.js` | 786 | HTTP routing, sign-in and sessions, role dispatch into the engine, ops endpoints, start-up |
 | `server/auth.js` | 97 | scrypt password hashing with re-hash, session tokens and cookies, rate limiter |
-| `server/db.js` | 226 | SQLite store: users, sessions, state snapshot, append-only audit mirror, backups |
+| `server/db.js` | 305 | SQLite store: users, sessions, state snapshot, append-only audit mirror, backups |
 | `server/http.js` | 131 | JSON in and out (gzip), security headers, body limits, origin checks, static files |
 | `server/metrics.js` | 78 | Request counts, latency histograms, timers and gauges |
-| `server/runtime.js` | 198 | The authoritative state, the one-second clock tick, saving, audit mirror, chain cache |
+| `server/crypto.js` | 91 | Two-step sign-in codes (RFC 6238), sealing of secrets (AES-256-GCM), per-session CSRF tokens |
+| `server/runtime.js` | 204 | The authoritative state, the one-second clock tick, saving, audit mirror, chain cache |
 | `js/api.js` | 171 | Role-based route table with ownership checks (shared with the browser and the tests) |
-| `js/scope.js` | 166 | What each role may see: per-role snapshots and secret scrubbing |
+| `js/scope.js` | 167 | What each role may see: per-role snapshots and secret scrubbing |
 | `js/passwords.js` | 32 | Password policy (shared with the in-browser backend) |
 | `js/engine/workflow.js` | 657 | Listing intake, the five-step safety gate, custody transfer, hub receipt, tickets, offline sync |
-| `js/engine/dispatch.js` | 502 | Courier and hub matching, sequential offers, re-assignment, diversion |
+| `js/engine/dispatch.js` | 503 | Courier and hub matching, sequential offers, re-assignment, diversion |
 | `js/engine/risk.js` | 227 | Rule-based food-safety triage: time, temperature, source, seal |
 | `js/engine/audit.js` | 30 | Hash-chained audit log and its verification |
 | `js/engine/accounts.js` | 203 | Self-registered donors, couriers and hubs, and the ops approval steps |
@@ -51,15 +52,15 @@ The engine in `js/engine/`, `js/api.js` and `js/sim.js` is the same code the ori
 | `js/engine/reliability.js` | 58 | Explainable reliability scores for donors and couriers |
 | `js/engine/vision.js` | 52 | Photo-quality triage (seal and label detection are a demo selector, not a vision model) |
 | `js/sim.js` | 212 | Demo simulation: clock stepping, courier movement, autopilot actors, scenarios |
-| `js/local-backend.js` | 393 | In-browser stand-in for the server, used when the site is hosted as static files |
+| `js/local-backend.js` | 397 | In-browser stand-in for the server, used when the site is hosted as static files |
 | `js/ui/camera.js` | 79 | In-app camera capture and upload for live-mode evidence photos; viewer for ops |
-| `js/views/landing.js` | 54 | The public front page: how a rescue works, who it is for, safety, questions |
+| `js/views/landing.js` | 127 | The public front page: how a rescue works, who it is for, safety, questions |
 | `js/views/legal.js` | 63 | Privacy notice and terms of use (template text until the operator marks them reviewed) |
-| `js/views/account.js` | 45 | Account page: who you are, change password |
+| `js/views/account.js` | 91 | Account page: who you are, change password |
 | `sw.js` | 24 | Service worker: lets the site install and open offline (network first, API never cached) |
-| `scripts/admin.mjs` | 47 | Operator tool: list accounts, reset a forgotten password, disable or enable an account |
-| `scripts/bench.mjs` | 200 | Load and growth benchmark |
-| `scripts/report.mjs` | 885 | This report generator |
+| `scripts/admin.mjs` | 51 | Operator tool: list accounts, reset a forgotten password, disable or enable an account |
+| `scripts/bench.mjs` | 203 | Load and growth benchmark |
+| `scripts/report.mjs` | 906 | This report generator |
 
 
 ## Request lifecycle
@@ -87,6 +88,9 @@ The engine in `js/engine/`, `js/api.js` and `js/sim.js` is the same code the ori
 | `state_snapshots` | One row: the engine state as JSON plus its revision | About every 5 s when something changed (the gap stretches if saving gets slow), and on shutdown |
 | `audit_log` | Insert-only mirror of every audit entry, copied the moment it is written | Immediately, before any request can edit memory |
 | `photos` | Evidence photos from the in-app camera: JPEG bytes, SHA-256, who took it, server time (the engine keeps only the id and hash) | When a courier or hub takes a photo; deleted after 90 days |
+| `anchors` | Copies of the audit chain head (entry number and hash) sent outside the server, and whether they were delivered | Daily in live mode, or when ops presses Anchor now |
+| `idempotency` | The answer to each change that carried an Idempotency-Key, so a repeat is answered, not redone | After each such change; deleted after a day |
+| `app_meta` | The key the server uses itself when AHAAR_SECRET_KEY is not set | On first start |
 
 
 SQLite runs in WAL mode with `synchronous=NORMAL`. If the audit chain in the loaded snapshot fails verification (a crash during the tamper demo, or a damaged snapshot) the server restores the entries from the mirror, which is treated as the record of truth. Backups use `VACUUM INTO` to write one self-contained database file.
@@ -94,6 +98,20 @@ SQLite runs in WAL mode with `synchronous=NORMAL`. If the audit chain in the loa
 Schema as created by the code:
 
 ```sql
+CREATE TABLE anchors (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  at        INTEGER NOT NULL,
+  seq       INTEGER NOT NULL,
+  hash      TEXT    NOT NULL,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  note      TEXT
+);
+
+CREATE TABLE app_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE audit_log (
   seq        INTEGER PRIMARY KEY,
   ts         INTEGER NOT NULL,
@@ -102,6 +120,16 @@ CREATE TABLE audit_log (
   hash       TEXT    NOT NULL,
   prev_hash  TEXT    NOT NULL,
   json       TEXT    NOT NULL
+);
+
+CREATE TABLE idempotency (
+  user_id    INTEGER NOT NULL,
+  key        TEXT    NOT NULL,
+  route      TEXT    NOT NULL,
+  status     INTEGER NOT NULL,
+  body       TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, key)
 );
 
 CREATE TABLE photos (
@@ -143,7 +171,7 @@ CREATE TABLE users (
   disabled      INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
   last_login_at INTEGER
-);
+, totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_step INTEGER NOT NULL DEFAULT 0);
 
 CREATE INDEX audit_listing ON audit_log (listing_id);
 

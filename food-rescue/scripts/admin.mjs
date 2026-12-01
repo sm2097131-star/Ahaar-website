@@ -3,6 +3,7 @@
 //   node scripts/admin.mjs list                              all accounts
 //   node scripts/admin.mjs reset-password <email> [password] set a new password (a random one is printed when none is given); signs the person out everywhere
 //   node scripts/admin.mjs disable <email>   |   enable <email>
+//   node scripts/admin.mjs reset-totp <email>                 turn two-step sign-in off for a person who lost their phone (they sign in again and set it up anew)
 // Options: --live (use the live database instead of the demo one), --db <file> (an explicit database file).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,7 +19,7 @@ const file = opt('--db') || join(config.dataDir, `ahaar-${live ? 'live' : config
 const [cmd, emailArg, pwArg] = args;
 
 const fail = (msg) => { console.error(msg); process.exit(1); };
-if (!cmd || !['list', 'reset-password', 'disable', 'enable'].includes(cmd)) fail('Usage: node scripts/admin.mjs <list | reset-password <email> [password] | disable <email> | enable <email>> [--live] [--db file]');
+if (!cmd || !['list', 'reset-password', 'disable', 'enable', 'reset-totp'].includes(cmd)) fail('Usage: node scripts/admin.mjs <list | reset-password <email> [password] | reset-totp <email> | disable <email> | enable <email>> [--live] [--db file]');
 if (!existsSync(file)) fail(`No database at ${file}. Start the server once, or pass --db <file> / --live.`);
 
 const store = new Store(file);
@@ -36,6 +37,9 @@ try {
       store.setPassword(u.id, await hashPassword(pw));
       store.deleteUserSessions(u.id);
       console.log(`Password for ${u.email} set${pwArg ? '' : `: ${pw}   (shown once; sign in and change it)`}. They were signed out everywhere.`);
+    } else if (cmd === 'reset-totp') {
+      store.clearTotp(u.id);
+      console.log(`Two-step sign-in cleared for ${u.email}. They were signed out everywhere.`);
     } else {
       store.setDisabled(u.id, cmd === 'disable');
       console.log(`${u.email} ${cmd === 'disable' ? 'disabled and signed out' : 'enabled'}.`);

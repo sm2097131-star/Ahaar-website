@@ -2,7 +2,7 @@
 // hub inspection + receipt, containers, flags/bans, tickets, offline sync.
 // Every state change writes the hash-chained audit log. Failures throw ApiError (status + code).
 import { CFG } from '../config.js';
-import { MIN, HOUR, uid, sha256, stableStringify, otp4, distM, hubToken, clamp, round1, roadKm } from '../util.js';
+import { MIN, HOUR, uid, sha256, stableStringify, distM, hubToken, clamp, round1, roadKm, randomDigits } from '../util.js';
 import { append } from './audit.js';
 import { ApiError, LS, AS, AS_LIVE, transition } from './statemachine.js';
 import { CATEGORIES, triageListing, evaluatePickupTemp, hubArrivalVerdict, tempConsistency } from './risk.js';
@@ -537,8 +537,8 @@ export function hubIssueOtp(s, hubId, aid, now) {
   if (!a || a.hubId !== hubId || a.state !== AS.AT_HUB) throw new ApiError(409, 'BAD_STATE', 'Nothing to confirm.');
   if (!a.hubInspection?.accept) throw new ApiError(409, 'NOT_INSPECTED', 'Inspect and accept the containers first.');
   const hub = s.hubs[hubId];
-  const code = otp4(hub.secret, a.id + ':' + now);
-  a.hubOtp = { hash: sha256(code + ':' + a.id), issuedAt: now, attempts: 0 };
+  const code = randomDigits(4);
+  a.hubOtp = { hash: sha256(code + ':' + a.id), code, issuedAt: now, attempts: 0 }; // the code stays in server state so the hub manager can re-read it after a reload
   append(s, { type: 'HUB_OTP_ISSUED', actor: { role: 'hub', id: hubId }, listingId: a.listingId, assignmentId: a.id, data: {} }, now);
   return { otp: code };
 }

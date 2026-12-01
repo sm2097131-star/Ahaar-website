@@ -1,7 +1,9 @@
 // HTTP API: authentication, scoped state snapshots, the engine's role-based routes, simulation controls (demo mode),
 // and the static front end. Everything is JSON under /api.
 import { createServer } from 'node:http';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, createHmac } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { newTotpSecret, otpauthUri, verifyTotp, seal, unseal, loadAppKey, csrfToken, sameToken } from './crypto.js';
 import { basename, join } from 'node:path';
 import { HttpError, sendJson, readJson, checkMutationOrigin, serveStatic, SECURITY_HEADERS } from './http.js';
 import {
@@ -33,7 +35,8 @@ const publicStats = (s) => ({
   couriers: Object.values(s.couriers).filter((c) => !c.virtual && c.class !== 'aggregator' && c.trainingDone).length,
   hubs: Object.values(s.hubs).filter((h) => h.registration.verified).length,
 });
-const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actorId, demo: !!u.demo });
+const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actorId, demo: !!u.demo, totp: !!(u.totpEnabled ?? u.totp_enabled) });
+const STREAM = Symbol('stream'); // a route that keeps the connection open and writes to it itself
 
 // Problems with the way the server is being run (not errors): printed once at start.
 export function configWarnings(cfg) {
@@ -42,6 +45,9 @@ export function configWarnings(cfg) {
   if (!loopback && !cfg.secureCookies && !cfg.trustProxy) out.push('Listening on a public interface without HTTPS settings: set AHAAR_SECURE_COOKIES=1 (and AHAAR_TRUST_PROXY=1 behind a proxy) so session cookies carry the Secure flag.');
   if (!loopback && cfg.mode === 'demo') out.push('Demo mode on a public interface: the demo accounts and their published password are open to everyone who can reach this server.');
   if (cfg.mode === 'live' && !cfg.backupEveryMin) out.push('Live mode with scheduled backups switched off (AHAAR_BACKUP_EVERY_MIN=0): a damaged disk would lose everything.');
+  if (cfg.mode === 'live' && !cfg.requireOps2fa) out.push('Two-step sign-in for ops is switched off (AHAAR_REQUIRE_OPS_2FA=0): one stolen password would let someone approve hubs and couriers.');
+  if (cfg.mode === 'live' && !cfg.anchorUrl && !cfg.anchorDir && cfg.anchorEveryMin) out.push('Audit anchoring has no outside target (AHAAR_ANCHOR_URL or AHAAR_ANCHOR_DIR): the operator could rewrite history without anyone outside noticing.');
+  if (cfg.mode === 'live' && !cfg.secretKey) out.push('AHAAR_SECRET_KEY is not set: two-step secrets are sealed with a key stored in the same database file.');
   if (cfg.trustProxy && loopback) out.push('AHAAR_TRUST_PROXY is on but the server listens on loopback only: check that a proxy really sits in front, or callers can choose their own IP address.');
   return out;
 }
@@ -49,6 +55,10 @@ export function configWarnings(cfg) {
 export function createApp({ cfg, store, rt, log = console }) {
   const limiter = new RateLimiter();
   const metrics = (rt.metrics ||= new Metrics());
+  const appKey = loadAppKey(store, cfg.secretKey);
+  const csrfFor = (tokenHash) => csrfToken(appKey, tokenHash);
+  const streams = new Set(); // open GET /events connections
+  const inflight = new Map(); // idempotency: requests being worked on right now
   const demo = cfg.mode === 'demo';
   const routes = [];
   const ttlMs = cfg.sessionDays * 24 * 3600 * 1000;
@@ -93,14 +103,14 @@ export function createApp({ cfg, store, rt, log = console }) {
     if (!u || u.disabled) return null;
     if (u.role !== 'ops' && !rt.state[COLLECTION[u.role]]?.[u.actor_id]) return null;
     if (now - sess.last_seen_at > 10 * MIN) store.slideSession(hash, now + ttlMs);
-    return { id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actor_id, demo: !!u.demo, tokenHash: hash };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actor_id, demo: !!u.demo, totpEnabled: !!u.totp_enabled, tokenHash: hash };
   }
 
   async function startSession(req, u, extra = {}) {
     const token = newToken();
     store.createSession(sha256hex(token), u.id, ttlMs, clientIp(req), req.headers['user-agent'], cfg.maxSessionsPerUser);
     store.touchLogin(u.id);
-    return new Reply(200, { ok: true, user: publicUser({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actor_id, demo: u.demo }), ...extra }, { 'Set-Cookie': sessionCookie(token, Math.floor(ttlMs / 1000), isSecure(req)) });
+    return new Reply(200, { ok: true, user: publicUser({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actor_id, demo: u.demo, totp_enabled: u.totp_enabled }), csrf: csrfFor(sha256hex(token)), ...extra }, { 'Set-Cookie': sessionCookie(token, Math.floor(ttlMs / 1000), isSecure(req)) });
   }
 
   // Couriers and hubs that are actively using the app are driven by the person, not by the simulator's autopilot.
@@ -127,7 +137,7 @@ export function createApp({ cfg, store, rt, log = console }) {
 
   route('GET', '/config', { auth: false }, () => ({
     ok: true, mode: cfg.mode, brand: BRAND, city: CITY, openRegistration: cfg.openRegistration,
-    operatorName: cfg.operatorName, contactEmail: cfg.contactEmail, legalReviewed: cfg.legalReviewed, photoKeepDays: cfg.photoKeepDays,
+    operatorName: cfg.operatorName, contactEmail: cfg.contactEmail, legalReviewed: cfg.legalReviewed, photoKeepDays: cfg.photoKeepDays, ops2fa: cfg.requireOps2fa,
     demoPassword: demo ? cfg.demoPassword : undefined,
     demoAccounts: demo ? store.demoUsers().map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, actorId: u.actor_id })) : [],
     scenarios: demo ? SCENARIOS.map(({ id, title, blurb }) => ({ id, title, blurb })) : [],
@@ -136,7 +146,7 @@ export function createApp({ cfg, store, rt, log = console }) {
   // Totals only, no names or places: the front page shows them to anyone.
   route('GET', '/stats', { auth: false }, () => ({ ok: true, ...publicStats(rt.state) }));
 
-  route('GET', '/me', { auth: false }, async (c) => ({ ok: true, user: c.user ? publicUser(c.user) : null }));
+  route('GET', '/me', { auth: false }, async (c) => ({ ok: true, user: c.user ? publicUser(c.user) : null, csrf: c.user ? csrfFor(c.user.tokenHash) : undefined }));
 
   // ---------- auth ----------
   route('POST', '/auth/login', { auth: false }, async (c) => {
@@ -150,6 +160,13 @@ export function createApp({ cfg, store, rt, log = console }) {
     const u = email ? store.userByEmail(email) : null;
     if (!u || u.disabled) { await burnTime(pw); metrics.inc('loginFailures'); throw new HttpError(401, 'BAD_CREDENTIALS', 'Wrong email or password.'); }
     if (!(await verifyPassword(pw, u.password_hash))) { metrics.inc('loginFailures'); throw new HttpError(401, 'BAD_CREDENTIALS', 'Wrong email or password.'); }
+    if (u.totp_enabled) {
+      const code = String(c.body.code ?? '').replace(/\s/g, '');
+      if (!code) throw new HttpError(401, 'TOTP_REQUIRED', 'Enter the 6-digit code from your authenticator app.');
+      const step = verifyTotp(unseal(appKey, u.totp_secret), code, u.totp_step);
+      if (step == null) { metrics.inc('totpFailures'); throw new HttpError(401, 'BAD_CODE', 'That code is wrong or has already been used. Wait for the next one.'); }
+      store.markTotpStep(u.id, step);
+    }
     limiter.reset(ekey);
     metrics.inc('loginSuccess');
     // Hashes made with weaker settings than today's are upgraded the moment the person proves they know the password.
@@ -218,6 +235,111 @@ export function createApp({ cfg, store, rt, log = console }) {
     store.setPassword(u.id, await hashPassword(c.body.next));
     store.deleteUserSessions(u.id, c.user.tokenHash); // sign out every other device
     return { ok: true };
+  });
+
+  // ---------- two-step sign-in (ops) ----------
+  const notDemoUser = (u) => { if (u.demo) throw new HttpError(403, 'DEMO_ACCOUNT', 'Demo accounts do not use two-step sign-in.'); };
+  route('POST', '/auth/totp/setup', { roles: ['ops'] }, (c) => {
+    notDemoUser(c.user);
+    const u = store.userById(c.user.id);
+    if (u.totp_enabled) throw new HttpError(409, 'ALREADY_ON', 'Two-step sign-in is already on. Turn it off first to enrol a new phone.');
+    const secret = newTotpSecret();
+    store.setTotpPending(u.id, seal(appKey, secret));
+    return { ok: true, secret, uri: otpauthUri(secret, u.email) };
+  });
+  route('POST', '/auth/totp/enable', { roles: ['ops'] }, (c) => {
+    notDemoUser(c.user);
+    if (!limiter.take('totp-user:' + c.user.id, 10, 10 * MIN)) throw tooMany('Too many attempts. Try again later.', 'totp-user:' + c.user.id);
+    const u = store.userById(c.user.id);
+    if (!u.totp_secret || u.totp_enabled) throw new HttpError(409, 'NO_SETUP', 'Start the set-up first.');
+    const step = verifyTotp(unseal(appKey, u.totp_secret), String(c.body.code ?? '').replace(/\s/g, ''), 0);
+    if (step == null) throw new HttpError(400, 'BAD_CODE', 'That code is wrong. Check the time on your phone and try the next code.');
+    store.enableTotp(u.id, step);
+    store.deleteUserSessions(u.id, c.user.tokenHash); // other devices sign in again with the code
+    return { ok: true };
+  });
+  route('POST', '/auth/totp/disable', { roles: ['ops'] }, async (c) => {
+    notDemoUser(c.user);
+    if (!limiter.take('totp-user:' + c.user.id, 10, 10 * MIN)) throw tooMany('Too many attempts. Try again later.', 'totp-user:' + c.user.id);
+    const u = store.userById(c.user.id);
+    if (!u.totp_enabled) throw new HttpError(409, 'NOT_ON', 'Two-step sign-in is not on.');
+    if (!(await verifyPassword(String(c.body.password ?? ''), u.password_hash))) throw new HttpError(401, 'BAD_CREDENTIALS', 'Wrong password.');
+    if (verifyTotp(unseal(appKey, u.totp_secret), String(c.body.code ?? '').replace(/\s/g, ''), u.totp_step) == null) throw new HttpError(400, 'BAD_CODE', 'That code is wrong or already used.');
+    store.clearTotp(u.id);
+    return { ok: true };
+  });
+
+  // ---------- audit anchoring ----------
+  // The head of the chain (its sequence number and hash) goes somewhere the operator cannot quietly rewrite: a signed POST to a URL, an append-only file, or both.
+  async function runAnchor() {
+    rt.mirror();
+    const log = rt.state.audit;
+    if (!log.length) return { skipped: 'empty' };
+    const head = log[log.length - 1];
+    const last = store.lastAnchor();
+    if (last && last.seq === head.seq && last.hash === head.hash) return { skipped: 'unchanged', anchor: last };
+    const rec = { at: Date.now(), seq: head.seq, hash: head.hash };
+    const id = store.addAnchor(rec);
+    const payload = JSON.stringify({ service: 'ahaar', mode: cfg.mode, seq: rec.seq, hash: rec.hash, at: new Date(rec.at).toISOString() });
+    const notes = [];
+    let delivered = false;
+    if (cfg.anchorDir) {
+      try { mkdirSync(cfg.anchorDir, { recursive: true }); appendFileSync(join(cfg.anchorDir, `anchors-${cfg.mode}.jsonl`), payload + '\n'); delivered = true; notes.push('file ok'); } catch (e) { notes.push('file failed: ' + e.message); }
+    }
+    if (cfg.anchorUrl) {
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (cfg.anchorSecret) headers['X-Ahaar-Signature'] = createHmac('sha256', cfg.anchorSecret).update(payload).digest('hex');
+        const r = await fetch(cfg.anchorUrl, { method: 'POST', headers, body: payload, signal: AbortSignal.timeout(8000) });
+        if (r.ok) { delivered = true; notes.push('url ok'); } else notes.push('url answered ' + r.status);
+      } catch (e) { notes.push('url failed: ' + (e.cause?.code || e.message)); }
+    }
+    if (!cfg.anchorDir && !cfg.anchorUrl) notes.push('no outside target configured: kept in this database only');
+    store.markAnchor(id, delivered, notes.join('; '));
+    metrics.inc(delivered ? 'anchorsDelivered' : 'anchorsUndelivered');
+    return { anchor: { id, ...rec, delivered, note: notes.join('; ') } };
+  }
+  function anchorStatuses() {
+    const log = rt.state.audit;
+    const chain = rt.chain();
+    return store.listAnchors().map((a) => {
+      let status = 'OK';
+      if (a.seq > log.length) status = 'MISSING';
+      else if (log[a.seq - 1].hash !== a.hash) status = 'MISMATCH';
+      else if (!chain.ok && a.seq - 1 >= chain.brokenAt) status = 'CHAIN_BROKEN';
+      return { id: a.id, at: a.at, seq: a.seq, hash: a.hash, delivered: !!a.delivered, note: a.note, status };
+    });
+  }
+  route('GET', '/admin/anchors', { roles: ['ops'] }, () => ({ ok: true, configured: { url: !!cfg.anchorUrl, dir: !!cfg.anchorDir, everyMin: cfg.anchorEveryMin }, anchors: anchorStatuses() }));
+  route('POST', '/admin/anchors/run', { roles: ['ops'] }, async () => ({ ok: true, ...(await runAnchor()) }));
+
+  // ---------- live updates ----------
+  // The page keeps one connection open and is told "the revision moved"; it then fetches its own scoped snapshot as before.
+  const sendRev = () => { const chunk = `event: rev\ndata: ${JSON.stringify({ rev: rt.rev })}\n\n`; for (const cl of streams) cl.res.write(chunk); };
+  let revQueued = false;
+  rt.subscribe?.(() => { if (revQueued || !streams.size) return; revQueued = true; setTimeout(() => { revQueued = false; sendRev(); }, 80); });
+  function beat() {
+    for (const cl of [...streams]) {
+      const sess = store.sessionByHash(cl.tokenHash);
+      const u = sess && sess.expires_at >= Date.now() ? store.userById(sess.user_id) : null;
+      if (!u || u.disabled) { cl.res.end(); streams.delete(cl); continue; }
+      cl.res.write(': ping\n\n');
+    }
+    metrics.gauge('sseClients', streams.size);
+  }
+  function closeStreams() { for (const cl of streams) cl.res.end(); streams.clear(); }
+  route('GET', '/events', { auth: true }, (c) => {
+    const mine = [...streams].filter((x) => x.userId === c.user.id).length;
+    if (mine >= 5 || streams.size >= cfg.maxStreams) throw new HttpError(429, 'TOO_MANY_STREAMS', 'Too many open live-update connections.');
+    const { req, res } = c;
+    req.socket.setTimeout(0);
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    const cl = { res, userId: c.user.id, tokenHash: c.user.tokenHash };
+    streams.add(cl);
+    metrics.gauge('sseClients', streams.size);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ rev: rt.rev })}\n\n`);
+    req.on('close', () => { streams.delete(cl); metrics.gauge('sseClients', streams.size); });
+    return STREAM;
   });
 
   // ---------- state ----------
@@ -465,6 +587,42 @@ export function createApp({ cfg, store, rt, log = console }) {
     const c = { req, res, url, method: method === 'HEAD' ? 'GET' : method, body, user, ip, params: {} };
     meta.route = routeKey(c.method, path); // refined below when a registered route matches
 
+    if (method === 'POST' && user) {
+      // A page on another site cannot read this token, so it cannot make a request that passes. Sign-in and sign-up have no session yet.
+      if (cfg.requireCsrf && !['/auth/login', '/auth/register', '/auth/demo'].includes(path) && !sameToken(req.headers['x-csrf-token'], csrfFor(user.tokenHash))) {
+        metrics.inc('csrfRefused');
+        throw new HttpError(403, 'BAD_CSRF', 'This page is out of date. Reload it and try again.');
+      }
+      if (cfg.requireOps2fa && user.role === 'ops' && !user.totpEnabled && !path.startsWith('/auth/')) {
+        throw new HttpError(403, 'TOTP_ENROLL_REQUIRED', 'Turn on two-step sign-in on your account page before you change anything as ops.');
+      }
+    }
+    const idem = method === 'POST' && user ? String(req.headers['idempotency-key'] || '') : '';
+    if (/^[\w.:-]{8,100}$/.test(idem)) return withIdempotency(c, path, idem, () => dispatch(c, path, meta));
+    return dispatch(c, path, meta);
+  }
+
+  // The same request sent twice (a retry, a double tap) is answered with the first reply instead of being carried out twice.
+  async function withIdempotency(c, path, key, run) {
+    const route = `${c.method} ${path}`;
+    const replay = (status, body) => { metrics.inc('idempotentReplays'); return new Reply(status, body, { 'Idempotent-Replay': 'true' }); };
+    const hit = store.getIdem(c.user.id, key);
+    if (hit) {
+      if (hit.route !== route) throw new HttpError(422, 'KEY_REUSED', 'That Idempotency-Key was used for a different request.');
+      return replay(hit.status, JSON.parse(hit.body));
+    }
+    const slot = `${c.user.id}:${key}`;
+    if (inflight.has(slot)) { const first = await inflight.get(slot); return first ? replay(first.status, first.body) : run(); }
+    const p = (async () => {
+      const out = await run(); // what is kept is the result, not a stale copy of the screen
+      if (out instanceof Reply && out.status < 500) { const { snapshot, ...rest } = out.body; const body = JSON.stringify(rest); if (body.length < 512 * 1024) store.putIdem(c.user.id, key, route, out.status, body); }
+      return out;
+    })();
+    inflight.set(slot, p.catch(() => null));
+    try { return await p; } finally { inflight.delete(slot); }
+  }
+
+  async function dispatch(c, path, meta) {
     for (const r of routes) {
       if (r.method !== c.method) continue;
       const m = path.match(r.re);
@@ -480,7 +638,7 @@ export function createApp({ cfg, store, rt, log = console }) {
       if (o.auth !== false && !c.user) throw new HttpError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
       if (o.roles && !o.roles.includes(c.user.role)) throw new HttpError(403, 'FORBIDDEN', 'Your account cannot do that.');
       const out = await r.handler(c);
-      return out instanceof Reply ? out : new Reply(200, out);
+      return out === STREAM || out instanceof Reply ? out : new Reply(200, out);
     }
     if (!c.user) throw new HttpError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
     return engineRoute(c, path);
@@ -507,6 +665,7 @@ export function createApp({ cfg, store, rt, log = console }) {
       }
       meta.route = 'API unmatched';
       const reply = await api(req, res, url, meta);
+      if (reply === STREAM) return; // the route is writing to the open connection itself
       sendJson(req, res, reply.status, reply.body, reply.headers);
     } catch (e) {
       if (res.headersSent) return res.destroy();
@@ -521,7 +680,7 @@ export function createApp({ cfg, store, rt, log = console }) {
   }
 
   const describe = () => routes.map((r) => ({ spec: r.key, auth: r.opts.auth !== false, roles: r.opts.roles ?? null, demoOnly: !!r.opts.demo }));
-  return { handle, limiter, metrics, backupNow, describe };
+  return { handle, limiter, metrics, backupNow, describe, runAnchor, beat, closeStreams, streams };
 }
 
 // ---------- accounts that exist from the start ----------
@@ -593,13 +752,19 @@ export async function startServer(cfg, log = console) {
     try { rt.tick(); } catch (e) { metrics.inc('tickFailures'); log.error?.('[tick] failed:', e); }
     metrics.time('tick', performance.now() - t0);
   }, cfg.tickMs);
-  const purge = setInterval(() => { try { store.purgeExpiredSessions(); app.limiter.sweep(); store.purgePhotos(Date.now() - cfg.photoKeepDays * 24 * 3600 * 1000); } catch { /* ignore */ } }, 30 * MIN);
+  const purge = setInterval(() => { try { store.purgeExpiredSessions(); app.limiter.sweep(); store.purgePhotos(Date.now() - cfg.photoKeepDays * 24 * 3600 * 1000); store.purgeIdem(Date.now() - 24 * 3600 * 1000); } catch { /* ignore */ } }, 30 * MIN);
   const backup = cfg.backupEveryMin > 0 ? setInterval(() => {
     try { const r = app.backupNow('auto'); log.info?.(`[backup] ${r.file} (${r.bytes} bytes)`); } catch (e) { metrics.inc('backupFailures'); log.error?.('[backup] failed:', e); }
   }, cfg.backupEveryMin * MIN) : null;
+  const heartbeat = setInterval(() => { try { app.beat(); } catch (e) { log.error?.('[events] heartbeat failed:', e); } }, 20_000);
+  const anchor = cfg.anchorEveryMin > 0 ? setInterval(() => { app.runAnchor().catch((e) => log.error?.('[anchor] failed:', e)); }, cfg.anchorEveryMin * MIN) : null;
+  const firstAnchor = cfg.anchorEveryMin > 0 ? setTimeout(() => { app.runAnchor().catch((e) => log.error?.('[anchor] failed:', e)); }, 30_000) : null;
   tick.unref?.();
   purge.unref?.();
   backup?.unref?.();
+  heartbeat.unref?.();
+  anchor?.unref?.();
+  firstAnchor?.unref?.();
 
   let closed = false;
   async function close() {
@@ -608,6 +773,10 @@ export async function startServer(cfg, log = console) {
     clearInterval(tick);
     clearInterval(purge);
     if (backup) clearInterval(backup);
+    clearInterval(heartbeat);
+    if (anchor) clearInterval(anchor);
+    if (firstAnchor) clearTimeout(firstAnchor);
+    app.closeStreams();
     await Promise.all(servers.map((s) => new Promise((r) => { s.close(() => r()); s.closeAllConnections?.(); })));
     rt.persist(true);
     store.close();

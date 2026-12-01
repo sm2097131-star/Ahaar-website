@@ -44,9 +44,9 @@ The previous version worked end to end. This pass looked for what would fail und
 
 | # | Change | Measured effect |
 |---|---|---|
-| P1 | Audit chain verification is incremental: after the last good check only new entries are hashed, with a full re-check at least every minute, after any tamper toggle, and on `POST /ops/audit/verify` | A check after one new entry cost 469 ms at 72,018 entries before, and costs 0.07 ms now (a full check still costs 2,290 ms at that size, and runs only on the schedule above). It ran on the event loop each time an ops console polled after any audit change |
+| P1 | Audit chain verification is incremental: after the last good check only new entries are hashed, with a full re-check at least every minute, after any tamper toggle, and on `POST /ops/audit/verify` | A check after one new entry cost 469 ms at 72,018 entries before, and costs 0.03 ms now (a full check still costs 2,922 ms at that size, and runs only on the schedule above). It ran on the event loop each time an ops console polled after any audit change |
 | P2 | The gap between saves stretches when a save is slow (never more than about 4% of loop time) | Saving the whole state took 207 ms at 45 MB; the gap now widens automatically instead of stalling every request that often |
-| P3 | Text assets are gzip-compressed once per version and served from memory with separate validators for each encoding | Front end 387 KB raw, 131 KB gzipped (66% smaller) |
+| P3 | Text assets are gzip-compressed once per version and served from memory with separate validators for each encoding | Front end 434 KB raw, 143 KB gzipped (67% smaller) |
 
 
 ## Observability
@@ -72,9 +72,24 @@ A second pass asked what stops a real organisation from running this for real pe
 | L9 | No deployment files, and the Render blueprint was the free demo only | Dockerfile, `.env.example`, a live `render.yaml` (`render-demo.yaml` for the free demo), Windows launchers, a CI workflow, and `docs/DEPLOY.md` |
 
 
+## Security pass on the plan you shared
+
+The production plan (PostgreSQL, Redis, queues, object storage, real notifications) was worked through. What could be built and tested on a machine without Docker, PostgreSQL or Redis was built; the rest is listed with what it needs in `docs/SCALING-PLAN.md`.
+
+| # | Problem | Fix |
+|---|---|---|
+| X1 | The browser of the hub manager held the hub secret key, from which the rotating code and the receipt codes were derived | The key never leaves the server. The page fetches the rotating code from `GET /api/hub/qr` when the current one runs out |
+| X2 | Handover and receipt codes were derived from stored secrets, so one leaked secret revealed every code | Both are random single-use codes from the platform random source, kept only in server state and shown only to the donor or the hub manager. Older assignments still verify |
+| X3 | One stolen ops password could approve hubs, couriers and kitchens | Two-step sign-in (TOTP, RFC 6238 test vectors pass) is required before any ops change in live mode; secrets are sealed at rest; a code works once; `reset-totp` recovers a lost phone |
+| X4 | Cross-site protection rested on SameSite, Origin and Sec-Fetch-Site alone | A per-session token on every change (`X-CSRF-Token`), sent automatically by the page |
+| X5 | The audit head was not kept outside the server | It is sent daily to a URL (signed) and/or an append-only file, and the ops Audit tab checks every anchor against the log (matches, mismatch, missing, chain broken) |
+| X6 | A double tap or a retried request was carried out twice | `Idempotency-Key`: the second request gets the first answer |
+| X7 | Every open page asked the server for its state every second | One open stream (`GET /api/events`) says when the revision moved; polling is a slow safety net |
+
+
 ## Test count
 
-The suite grew from 20 to 51 tests; the new file `tests/hardening.test.mjs` holds 25.
+The suite grew from 20 to 60 tests; the new file `tests/hardening.test.mjs` holds 25.
 
 ## Not changed on purpose
 

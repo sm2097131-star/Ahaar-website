@@ -280,7 +280,7 @@ export async function syncAll() {
   syncing = true;
   try {
     const cid = ui.courierId;
-    const r = await call(ctx(), 'POST /courier/sync', { ops: [...ops] });
+    const r = await call(ctx(), 'POST /courier/sync', { ops: [...ops] }, { idemKey: `sync-${cid}-${sha256(JSON.stringify(ops)).slice(0, 24)}` }); // the same outbox is the same request, however often it is sent
     if (r.error) return toast(r.error.code === 'NETWORK' ? 'Still offline. Your steps stay on this phone.' : r.error.message, 'bad');
     const res = r.data || [];
     const bad = res.find((x) => !x.ok);

@@ -1,6 +1,6 @@
 // Client store. The server owns the domain state; this module keeps a read-only, role-scoped copy of it (a "snapshot"),
 // refreshes it by polling, and sends every action to the server API. Screens still read `getState()` synchronously.
-import { api } from './net.js';
+import { api, setCsrf, isLocalBackend } from './net.js';
 import { ui, saveUi } from './ui/state.js';
 import { toast } from './ui/dom.js';
 
@@ -51,6 +51,7 @@ const auditKey = () => (me?.role === 'ops' ? (ui.tab.ops === 'audit' ? ui.auditF
 
 function authLost() {
   if (!me) return;
+  closeEvents();
   epoch++;
   me = null;
   state = null;
@@ -86,8 +87,26 @@ export async function fetchState(force = false) {
   }
 }
 
+// Live updates: the server says when the revision moves and the page then fetches its snapshot. Polling stays as a slow safety net,
+// and becomes the main way again whenever the stream is down (a proxy that will not hold it open, an old browser, the static demo).
+let events = null;
+let streamUp = false;
+function openEvents() {
+  if (events || !me || isLocalBackend() || typeof EventSource === 'undefined') return;
+  events = new EventSource('/api/events');
+  events.addEventListener('hello', () => { streamUp = true; });
+  events.addEventListener('rev', () => { streamUp = true; fetchState(); });
+  events.onerror = () => { streamUp = false; }; // the browser reconnects by itself
+}
+function closeEvents() {
+  events?.close();
+  events = null;
+  streamUp = false;
+}
+
 export function startPolling() {
-  setInterval(() => { if (!ui.simOffline && !document.hidden) fetchState(); }, 1000);
+  let beat = 0;
+  setInterval(() => { beat += 1; if (!ui.simOffline && !document.hidden && (!streamUp || beat % 15 === 0)) fetchState(); }, 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchState(); });
   window.addEventListener('online', () => fetchState(true));
 }
@@ -96,10 +115,10 @@ export function startPolling() {
 const toResult = (r) => (r.ok ? { status: r.status, data: r.data } : { status: r.status, error: r.error });
 
 // Run an engine route as the signed-in user. The server decides who the user is; `ctx` is only kept so screens read the same.
-export async function call(_ctx, spec, body) {
+export async function call(_ctx, spec, body, opts) {
   const [method, path] = spec.split(' ');
   const mine = epoch;
-  const r = await api(method, path, body);
+  const r = await api(method, path, body, opts);
   if (mine !== epoch) return toResult(r);
   if (r.status === 401 && r.error?.code === 'AUTH_REQUIRED') authLost();
   if (r.snapshot && adopt(r.snapshot, r.rev)) emit('data');
@@ -145,38 +164,50 @@ async function setMe(user) {
   saveUi();
   rev = 0;
   lastAl = '';
+  closeEvents();
+  openEvents();
   await fetchState(true);
   if (ui.useGps && user.role === 'courier') setGps(true);
 }
 
 export async function loadMe() {
   const r = await api('GET', '/me');
+  if (r.ok && r.csrf) setCsrf(r.csrf);
   if (r.ok && r.user) await setMe(r.user);
   return me;
 }
 
 async function afterAuth(r) {
   if (!r.ok) return { error: r.error };
+  if (r.csrf) setCsrf(r.csrf);
   state = null;
   stopGps();
   await setMe(r.user);
   emit('auth');
   return { user: r.user };
 }
-export const login = async (email, password) => afterAuth(await api('POST', '/auth/login', { email, password }));
+export const login = async (email, password, code) => afterAuth(await api('POST', '/auth/login', { email, password, ...(code ? { code } : {}) }));
 export const demoLogin = async (email) => afterAuth(await api('POST', '/auth/demo', { email }));
 export const register = async (payload) => afterAuth(await api('POST', '/auth/register', payload));
 export async function logout() {
   stopGps();
+  closeEvents();
   epoch++;
   me = null; // stop polling before the cookie is cleared, so no request goes out with a dead session
   state = null;
   rev = 0;
   await api('POST', '/auth/logout', {});
+  setCsrf(null);
   emit('auth');
 }
 export const changePassword = (current, next) => api('POST', '/auth/password', { current, next });
 export const adminUsers = () => api('GET', '/admin/users');
+export const adminAnchors = () => api('GET', '/admin/anchors');
+export const runAnchorNow = () => api('POST', '/admin/anchors/run', {});
+export const totpSetup = () => api('POST', '/auth/totp/setup', {});
+export const totpEnable = (code) => api('POST', '/auth/totp/enable', { code });
+export const totpDisable = (password, code) => api('POST', '/auth/totp/disable', { password, code });
+export function setMeTotp(on) { if (me) { me.totp = !!on; emit('data'); } }
 export const setUserDisabled = (id, disabled) => api('POST', `/admin/users/${id}/disabled`, { disabled });
 
 // ---------- phone GPS (courier) ----------

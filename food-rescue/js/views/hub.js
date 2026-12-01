@@ -1,8 +1,8 @@
 // Hub app (night shelter / NGO kitchen / etc.): rotating QR, inbound deliveries, seal + temperature inspection,
 // receipt OTP, aggregate "portions served" (no beneficiary data), container wash loop, capacity and status.
-import { html, fmtTime, etaMin, MIN, distM, hubToken, hubQrPayload } from '../util.js';
+import { html, fmtTime, etaMin, MIN, distM } from '../util.js';
 import { CFG } from '../config.js';
-import { getState, call, refresh } from '../store.js';
+import { getState, call, read, refresh } from '../store.js';
 import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast, qrSvg } from '../ui/dom.js';
 import { chip, banner, clockCard, countdown, empty, riskChip, catLabel } from '../ui/components.js';
@@ -14,13 +14,21 @@ const ctx = () => ctxFor('hub');
 const draft = () => (ui.draft.hub ||= { otps: {} });
 const TYPE = { night_shelter: 'Night shelter', ngo_kitchen: 'NGO community kitchen', childcare_institution: "Children's home (sealed food only)", hospital_kitchen: 'Hospital attendant kitchen', community_fridge: 'Staffed community fridge' };
 
-// The hub manager's device holds the hub key, so it computes the rotating QR itself (same function the server checks against).
+// The rotating code is made on the server (the hub key never reaches this device) and fetched when the current one runs out.
+let qr = null;
+let qrBusy = false;
+async function loadQr() {
+  if (qrBusy) return;
+  qrBusy = true;
+  const r = await read(ctx(), 'GET /hub/qr');
+  qrBusy = false;
+  if (r.data) { qr = { ...r.data, hubId: ui.hubId }; refresh(); }
+}
 function qrBlock(s) {
-  const h = s.hubs[ui.hubId];
-  const slot = CFG.qr.slotSec * 1000;
-  const r = { payload: hubQrPayload(h, s.clock.now), token: hubToken(h, s.clock.now), expiresAt: (Math.floor(s.clock.now / slot) + 1) * slot };
-  return html`<div style="text-align:center">${{ __raw: qrSvg(r.payload, 168) }}<div class="mono" style="font-size:1.1rem;letter-spacing:.2em;margin-top:6px">${r.token}</div>
-    <div class="small muted">Rotates every ${CFG.qr.slotSec} s · changes in ${countdown(r.expiresAt, s.clock.now)}</div></div>`;
+  if (!qr || qr.hubId !== ui.hubId || s.clock.now >= qr.expiresAt - 1500) loadQr();
+  if (!qr || qr.hubId !== ui.hubId) return html`<div class="small muted" style="text-align:center">Getting the code…</div>`;
+  return html`<div style="text-align:center">${{ __raw: qrSvg(qr.payload, 168) }}<div class="mono" style="font-size:1.1rem;letter-spacing:.2em;margin-top:6px">${qr.token}</div>
+    <div class="small muted">Rotates every ${CFG.qr.slotSec} s · changes in ${countdown(qr.expiresAt, s.clock.now)}</div></div>`;
 }
 
 function inboundCard(s, h, a) {

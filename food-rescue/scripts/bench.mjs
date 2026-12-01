@@ -19,6 +19,7 @@ const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 async function call(base, method, path, opts = {}) {
   try { return await callOnce(base, method, path, opts); } catch (e) { if (e.code !== 'ECONNRESET') throw e; agent.destroy(); return callOnce(base, method, path, opts); }
 }
+const csrfOf = new Map(); // session cookie -> the token its changes must carry
 function callOnce(base, method, path, { cookie = '', body, gzip = false } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(base);
@@ -26,7 +27,7 @@ function callOnce(base, method, path, { cookie = '', body, gzip = false } = {}) 
     const t0 = performance.now();
     const req = http.request({
       host: u.hostname, port: u.port, method, path, agent,
-      headers: { ...(cookie ? { Cookie: cookie } : {}), ...(gzip ? { 'Accept-Encoding': 'gzip' } : {}), ...(data !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
+      headers: { ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' && csrfOf.has(cookie) ? { 'X-CSRF-Token': csrfOf.get(cookie) } : {}), ...(gzip ? { 'Accept-Encoding': 'gzip' } : {}), ...(data !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -43,7 +44,9 @@ const stats = (ms) => ({ n: ms.length, avg: +(ms.reduce((s, x) => s + x, 0) / (m
 async function login(base, email) {
   const r = await call(base, 'POST', '/api/auth/login', { body: { email, password: 'demo1234' } });
   if (r.status !== 200) throw new Error(`login ${email} failed: ${r.status}`);
-  return r.headers['set-cookie'][0].split(';')[0];
+  const cookie = r.headers['set-cookie'][0].split(';')[0];
+  csrfOf.set(cookie, JSON.parse(r.body).csrf);
+  return cookie;
 }
 
 // Run `total` requests with `concurrency` in flight; returns wall time and per-request latencies.

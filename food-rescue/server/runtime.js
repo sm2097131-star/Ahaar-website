@@ -81,10 +81,15 @@ export class Runtime {
     this.log.warn?.(`[audit] chain was broken; restored ${fixed} entr${fixed === 1 ? 'y' : 'ies'} from the append-only mirror`);
   }
 
+  // Listeners hear that the revision moved (the live-update stream uses this).
+  subscribe(fn) { (this.listeners ||= new Set()).add(fn); return () => this.listeners.delete(fn); }
+  emitRev() { if (this.listeners) for (const f of this.listeners) { try { f(this.rev); } catch (e) { this.log.error?.('[rev] listener failed:', e); } } }
+
   bump() {
     this.rev += 1;
     this.dirty = true;
     this.mirror();
+    this.emitRev();
   }
 
   // Copy new audit entries into the insert-only table right away (not on the 5 s save timer), so an entry is
@@ -143,6 +148,7 @@ export class Runtime {
       this.fp = fp;
       this.rev += 1;
       this.dirty = true;
+      this.emitRev();
     }
     this.mirror();
     // Saving serialises the whole state on the event loop, so the gap grows with the cost: saving never takes more than about 4% of the time.

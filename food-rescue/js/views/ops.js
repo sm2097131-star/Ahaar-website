@@ -1,7 +1,7 @@
 // Ops console: live map + KPIs, review queue, tickets, dispatch explainer, tamper-evident audit, fleet, assets, policy, economics, API.
 import { html, fmtTime, fmtTimeSec, fmtDateTime, MIN, esc } from '../util.js';
 import { CFG } from '../config.js';
-import { getState, call, read, refresh, sim, isDemo, adminUsers, setUserDisabled, fetchState } from '../store.js';
+import { getState, call, read, refresh, sim, isDemo, adminUsers, setUserDisabled, fetchState, adminAnchors, runAnchorNow } from '../store.js';
 import { ui, ctxFor, saveUi } from '../ui/state.js';
 import { registerActions, toast } from '../ui/dom.js';
 import { chip, statusChip, tierChip, riskChip, banner, tile, countdown, auditList, describeEvent, empty, rupee, short, catLabel, ASSIGN_LABEL } from '../ui/components.js';
@@ -18,6 +18,7 @@ const MAIN_TABS = [['live', 'Live'], ['queue', 'To do'], ['audit', 'Audit'], ['a
 const MORE_TABS = [['setup', 'Setup'], ['fleet', 'People'], ['assets', 'Hubs'], ['policy', 'Policy'], ['econ', 'Economics'], ['api', 'API']]; // day-to-day approvals live under Accounts; the rest is reference
 const tabBtn = (tab, o) => ([k, t]) => html`<button role="tab" class="${tab === k ? 'on' : ''}" data-act="ops.tab" data-t="${k}">${t}${k === 'queue' && (o.openTickets + o.review) ? html` <span class="chip amber">${o.openTickets + o.review}</span>` : ''}</button>`;
 let users = null; // loaded from the server when the Accounts tab opens
+let anchors = null; // loaded when the Audit tab opens
 
 // First-run checklist for a new live deployment; disappears once everything is in place.
 function checklist(s) {
@@ -87,6 +88,15 @@ function queue(s) {
   </div>`;
 }
 
+// The chain head is sent somewhere outside the server on a schedule. Each anchor is checked against the log as it is now.
+function anchorsCard() {
+  const st = { OK: ['matches the log', 'green'], MISMATCH: ['does NOT match the log', 'red'], MISSING: ['entries are missing', 'red'], CHAIN_BROKEN: ['log broken before this point', 'red'] };
+  return html`<section class="card"><div class="row between"><div><h3 style="margin:0">Outside anchors</h3><div class="small muted">The head of the record is sent to a place the operator cannot quietly rewrite. A later edit shows up as a mismatch.</div></div><button class="btn sm" data-act="ops.anchorRun">Anchor now</button></div>
+    ${anchors ? (anchors.configured.url || anchors.configured.dir ? '' : html`<div style="margin-top:10px" class="banner warn">No outside target is set (AHAAR_ANCHOR_URL or AHAAR_ANCHOR_DIR): anchors stay in this database only.</div>`) : ''}
+    ${anchors?.anchors?.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Entry</th><th>Hash</th><th>Sent</th><th>Check</th></tr></thead><tbody>${anchors.anchors.slice(0, 6).map((a) => html`<tr><td>${fmtDateTime(a.at)}</td><td>#${a.seq}</td><td class="mono">${short(a.hash)}</td><td>${a.delivered ? chip('yes', 'green') : chip('no', 'amber')}</td><td>${chip(...(st[a.status] || [a.status, 'muted']))}</td></tr>`)}</tbody></table></div>` : html`<p class="small muted" style="margin-top:10px">${anchors ? 'No anchors yet.' : 'Loading…'}</p>`}</section>`;
+}
+const loadAnchors = async () => { const r = await adminAnchors(); if (r.ok) anchors = r; refresh(); };
+
 function audit(s) {
   const chain = s.auditMeta || verifyChain(s.audit); // the server verifies the whole log and sends the result
   const filt = ui.auditFilter;
@@ -96,6 +106,7 @@ function audit(s) {
     <div class="row">${chain.ok ? chip('Chain intact · ' + chain.length + ' entries', 'green') : chip('BROKEN at #' + chain.seq + ': ' + chain.reason, 'red')}<button class="btn sm" data-act="ops.verify">Verify now</button>${t ? html`<button class="btn sm" data-act="ops.untamper">Undo tamper</button>` : isDemo() ? html`<button class="btn sm danger" data-act="ops.tamper">Tamper demo</button>` : ''}</div></div>
     ${t ? banner('bad', `Entry #${t.seq} was edited in memory (a temperature was changed). Verification now fails at that entry, which is exactly how an after-the-fact edit would be caught. The untouched copy lives in the append-only audit table, and the server restores from it if it restarts.`, 'Tampered.') : ''}
     <div class="field" style="margin-top:8px"><label for="af">Filter by listing</label><select id="af" data-bind-ui="auditFilter"><option value="">All events</option>${Object.values(s.listings).map((l) => html`<option value="${l.id}" ${filt === l.id ? 'selected' : ''}>${l.title} (${l.lotNo})</option>`)}</select></div></section>
+    ${isDemo() ? '' : anchorsCard()}
     <section class="card"><div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Event</th><th>Hash</th></tr></thead><tbody>${rows.map((e) => html`<tr class="${chain.ok === false && e.seq === chain.seq ? 'bad' : ''}" ${chain.ok === false && e.seq === chain.seq ? 'style="background:var(--red-soft)"' : ''}><td>${e.seq}</td><td class="mono">${fmtTimeSec(e.ts)}</td><td>${e.actor.role}${e.actor.id !== e.actor.role ? html`<div class="small muted">${e.actor.id}</div>` : ''}</td><td>${describeEvent(e, s)}${e.offline ? chip('offline', 'amber') : ''}</td><td class="mono">${short(e.hash)}</td></tr>`)}</tbody></table></div></section></div>`;
 }
 
@@ -239,7 +250,8 @@ registerActions({
   'ops.delPartner': async (el) => done(await call(ctx(), `POST /ops/partners/${el.dataset.id}/delete`), 'Partner removed.'),
   'ops.photo': async (el) => { try { await viewPhoto(el.dataset.id); } catch (e) { toast(e.message, 'bad'); } },
   'ops.more': () => { ui.opsMore = !ui.opsMore; saveUi(); refresh(); },
-  'ops.tab': (el) => { ui.tab.ops = el.dataset.t; saveUi(); refresh(); fetchState(true); if (el.dataset.t === 'accounts') loadUsers(); },
+  'ops.tab': (el) => { ui.tab.ops = el.dataset.t; saveUi(); refresh(); fetchState(true); if (el.dataset.t === 'accounts') loadUsers(); if (el.dataset.t === 'audit' && !isDemo()) loadAnchors(); },
+  'ops.anchorRun': async () => { const r = await runAnchorNow(); if (!r.ok) return toast(r.error?.message || 'Could not anchor.', 'bad'); toast(r.skipped ? 'Nothing new to anchor.' : 'Anchored.', 'good'); loadAnchors(); },
   'ops.sel': (el) => { ui.opsListingId = el.dataset.id; saveUi(); refresh(); fetchState(true); },
   'ops.review': async (el) => done(await call(ctx(), `POST /ops/listings/${el.dataset.id}/review`, { decision: el.dataset.d, note: el.dataset.d === 'reject' ? 'Reliability or photo concerns' : '' }), 'Review recorded.'),
   'ops.ticket': async (el) => done(await call(ctx(), `POST /ops/tickets/${el.dataset.id}/resolve`, { resolution: el.dataset.r }), 'Ticket resolved: ' + el.dataset.r.replace(/_/g, ' ')),

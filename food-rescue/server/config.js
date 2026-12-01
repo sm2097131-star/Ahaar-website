@@ -40,6 +40,16 @@ export const config = {
   contactEmail: (env.AHAAR_CONTACT_EMAIL || '').slice(0, 120) || null,
   legalReviewed: env.AHAAR_LEGAL_REVIEWED === '1', // set once a lawyer has reviewed the privacy and terms pages; hides the draft notice
   maxSessionsPerUser: 10,
+  // Two-step sign-in is required for every change an ops account makes in live mode (set AHAAR_REQUIRE_OPS_2FA=0 only for a throw-away test site).
+  requireOps2fa: mode === 'live' && env.AHAAR_REQUIRE_OPS_2FA !== '0',
+  requireCsrf: env.AHAAR_REQUIRE_CSRF !== '0',
+  secretKey: env.AHAAR_SECRET_KEY || null, // seals two-step secrets and makes CSRF tokens; keep it outside the database
+  maxStreams: 2000, // live-update connections the server will hold at once
+  // Where the audit chain head is sent so the operator cannot rewrite history unseen: a URL that receives a signed POST and/or a folder for an append-only file.
+  anchorUrl: env.AHAAR_ANCHOR_URL || null,
+  anchorSecret: env.AHAAR_ANCHOR_SECRET || null,
+  anchorDir: env.AHAAR_ANCHOR_DIR ? resolve(env.AHAAR_ANCHOR_DIR) : null,
+  anchorEveryMin: env.AHAAR_ANCHOR_EVERY_MIN !== undefined ? Math.max(0, Number(env.AHAAR_ANCHOR_EVERY_MIN) || 0) : mode === 'live' ? 1440 : 0,
   photoMaxBytes: 600 * 1024, // one evidence photo (the app sends about 100 KB)
   photoKeepDays: Math.max(1, Number(env.AHAAR_PHOTO_DAYS) || 90), // evidence photos older than this are deleted; the audit log keeps their hashes
   // Request ceilings per minute. A signed-in person polls about 60 times a minute, so 900 leaves plenty of room; the per-address cap is

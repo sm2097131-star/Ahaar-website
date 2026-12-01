@@ -50,6 +50,32 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE INDEX IF NOT EXISTS audit_listing ON audit_log (listing_id);
 
+CREATE TABLE IF NOT EXISTS app_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- outside anchors of the audit chain head: seq + hash, sent to a place the operator cannot rewrite
+CREATE TABLE IF NOT EXISTS anchors (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  at        INTEGER NOT NULL,
+  seq       INTEGER NOT NULL,
+  hash      TEXT    NOT NULL,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  note      TEXT
+);
+
+-- replies kept for a day so a repeated request (same Idempotency-Key) is answered, not run twice
+CREATE TABLE IF NOT EXISTS idempotency (
+  user_id    INTEGER NOT NULL,
+  key        TEXT    NOT NULL,
+  route      TEXT    NOT NULL,
+  status     INTEGER NOT NULL,
+  body       TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+
 -- evidence photos taken with the in-app camera (the engine keeps only the id and hash)
 CREATE TABLE IF NOT EXISTS photos (
   id         TEXT    PRIMARY KEY,
@@ -70,6 +96,11 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000; PRAGMA synchronous = NORMAL;');
     this.db.exec(SCHEMA);
+    // two-step sign-in columns on databases made before they existed
+    const cols = this.db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+    for (const [name, def] of [['totp_secret', 'TEXT'], ['totp_enabled', 'INTEGER NOT NULL DEFAULT 0'], ['totp_step', 'INTEGER NOT NULL DEFAULT 0']]) {
+      if (!cols.includes(name)) this.db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`);
+    }
     this.q = {};
   }
 
@@ -138,6 +169,54 @@ export class Store {
     return this.stmt('SELECT seq, hash, json FROM audit_log ORDER BY seq').all();
   }
 
+  // ----- small key/value settings (the server's own key lives here when none is configured) -----
+  getMeta(key) {
+    return this.stmt('SELECT value FROM app_meta WHERE key = ?').get(key)?.value ?? null;
+  }
+  setMeta(key, value) {
+    this.stmt('INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+  }
+
+  // ----- audit anchors -----
+  addAnchor({ at, seq, hash }) {
+    return Number(this.stmt('INSERT INTO anchors (at, seq, hash) VALUES (?, ?, ?)').run(at, seq, hash).lastInsertRowid);
+  }
+  markAnchor(id, delivered, note) {
+    this.stmt('UPDATE anchors SET delivered = ?, note = ? WHERE id = ?').run(delivered ? 1 : 0, note ?? null, id);
+  }
+  lastAnchor() {
+    return this.stmt('SELECT * FROM anchors ORDER BY id DESC LIMIT 1').get() || null;
+  }
+  listAnchors(limit = 50) {
+    return this.stmt('SELECT * FROM anchors ORDER BY id DESC LIMIT ?').all(limit);
+  }
+
+  // ----- idempotency -----
+  getIdem(userId, key) {
+    return this.stmt('SELECT route, status, body FROM idempotency WHERE user_id = ? AND key = ?').get(userId, key) || null;
+  }
+  putIdem(userId, key, route, status, body) {
+    this.stmt('INSERT OR IGNORE INTO idempotency (user_id, key, route, status, body, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(userId, key, route, status, body, Date.now());
+  }
+  purgeIdem(olderThanMs) {
+    return Number(this.stmt('DELETE FROM idempotency WHERE created_at < ?').run(olderThanMs).changes);
+  }
+
+  // ----- two-step sign-in -----
+  setTotpPending(userId, sealed) {
+    this.stmt('UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_step = 0 WHERE id = ?').run(sealed, userId);
+  }
+  enableTotp(userId, step) {
+    this.stmt('UPDATE users SET totp_enabled = 1, totp_step = ? WHERE id = ?').run(step, userId);
+  }
+  markTotpStep(userId, step) {
+    this.stmt('UPDATE users SET totp_step = ? WHERE id = ?').run(step, userId);
+  }
+  clearTotp(userId) {
+    this.stmt('UPDATE users SET totp_secret = NULL, totp_enabled = 0, totp_step = 0 WHERE id = ?').run(userId);
+    this.stmt('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
   // ----- users -----
   userById(id) {
     return this.stmt('SELECT * FROM users WHERE id = ?').get(id) || null;
@@ -156,7 +235,7 @@ export class Store {
     return this.userById(Number(r.lastInsertRowid));
   }
   listUsers() {
-    return this.stmt('SELECT id, email, name, role, actor_id, demo, disabled, created_at, last_login_at FROM users ORDER BY id').all();
+    return this.stmt('SELECT id, email, name, role, actor_id, demo, disabled, totp_enabled, created_at, last_login_at FROM users ORDER BY id').all();
   }
   demoUsers() {
     return this.stmt('SELECT id, email, name, role, actor_id FROM users WHERE demo = 1 AND disabled = 0 ORDER BY id').all();

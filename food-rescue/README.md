@@ -38,6 +38,10 @@ Flags and environment variables:
 | `AHAAR_OPERATOR_NAME`, `AHAAR_CONTACT_EMAIL` | none | who runs the site: named on the privacy notice, the terms and the footer |
 | `AHAAR_LEGAL_REVIEWED=1` | off | hides the "template text" notice on the privacy and terms pages once a lawyer has reviewed them |
 | `AHAAR_PHOTO_DAYS` | 90 | evidence photos are deleted after this many days (the audit log keeps their hashes) |
+| `AHAAR_REQUIRE_OPS_2FA` | on in live mode | `0` switches off the rule that ops needs two-step sign-in before changing anything |
+| `AHAAR_SECRET_KEY` | none | seals two-step secrets and signs CSRF tokens; set it (any long random string) and keep it out of the database |
+| `AHAAR_REQUIRE_CSRF` | on | `0` stops requiring the per-session token on changes |
+| `AHAAR_ANCHOR_URL`, `AHAAR_ANCHOR_SECRET`, `AHAAR_ANCHOR_DIR`, `AHAAR_ANCHOR_EVERY_MIN` | none, none, none, 1440 live / 0 demo | where the audit head is sent (a signed POST and/or an append-only file) and how often |
 
 Run it behind HTTPS (Caddy, nginx, a platform proxy) for any real use, with `AHAAR_SECURE_COOKIES=1` and `AHAAR_TRUST_PROXY=1`: phones only allow the camera over HTTPS. Back up the `data/` folder. A `Dockerfile`, `.env.example` and Windows launchers (`start.cmd`, `start-live.cmd`) are included.
 
@@ -46,7 +50,9 @@ Run it behind HTTPS (Caddy, nginx, a platform proxy) for any real use, with `AHA
 * **Health and metrics.** `GET /api/health` is the public liveness check (503 when the database is unreachable). `GET /api/admin/metrics` (ops only) shows traffic and latency per route, counters, save and tick timings, state size and process memory. Every response carries `X-Request-Id`; a 500 shows it, and the server log has the same id.
 * **Backups.** `POST /api/admin/backup` (ops) writes a self-contained copy of the database; live mode also does it on a timer. To restore, stop the server, copy a backup over `data/ahaar-live.db`, delete the `-wal` and `-shm` files next to it, start again. Copy the backup folder off the machine.
 * **Forgotten password.** There is no email or SMS, so use the recovery tool on the server: `npm run admin -- reset-password <email> --live` (also `list`, `disable`, `enable`).
-* **Audit evidence.** `GET /api/admin/audit/export` (ops) returns every entry from the append-only table with both chains verified.
+* **Audit evidence.** `GET /api/admin/audit/export` (ops) returns every entry from the append-only table with both chains verified. The head of the chain is also sent outside the server on a schedule (`AHAAR_ANCHOR_*`); the ops Audit tab checks every anchor against the log, so an edit to history shows as a mismatch.
+* **Two-step sign-in.** In live mode ops must turn on two-step sign-in (account page, authenticator app) before changing anything. A lost phone: `npm run admin -- reset-totp <email> --live`.
+* **Live updates.** The page keeps one connection open (`GET /api/events`) and fetches its snapshot only when told the revision moved; polling is a slow fallback.
 * **Reports.** `npm run report` regenerates the design, improvements, tests, security, performance, API and operations reports in `reports/` from the live code and a live server. Start with `reports/report.html`.
 
 ## Two modes
@@ -119,7 +125,7 @@ Engine tests also run in the browser: <http://localhost:5173/tests/>.
 | `manifest.webmanifest`, `sw.js`, `icons/` | The installable-app files (`scripts/make-icons.mjs` redraws the icons) |
 | `Dockerfile`, `.env.example`, `render.yaml`, `start*.cmd` | Ways to run it for real; see `docs/DEPLOY.md` |
 | `docs/BLUEPRINT.md`, `docs/schemas/*` | Architecture, data model, dispatch algorithm, API table, rollout, production gaps |
-| `tests/` | `engine.test.js` (44 checks, also run in the browser), `node-engine.test.mjs`, `server.test.mjs` (end-to-end over HTTP), `live.test.mjs` (a whole live-mode rescue with camera photos, set-up, installable-app files), `hardening.test.mjs` (malformed input, limits, backups, recovery), `local-backend.test.mjs` |
+| `tests/` | `engine.test.js` (44 checks, also run in the browser), `node-engine.test.mjs`, `server.test.mjs` (end-to-end over HTTP), `live.test.mjs` (a whole live-mode rescue with camera photos, set-up, installable-app files), `security.test.mjs` (random codes, two-step sign-in, CSRF, anchoring, idempotency, live updates), `hardening.test.mjs` (malformed input, limits, backups, recovery), `local-backend.test.mjs` |
 | `scripts/` | `bench.mjs` (benchmark), `report.mjs` + `md.mjs` (report generator), `admin.mjs` (account recovery) |
 | `reports/` | Generated reports (`report.html` has them all) and the raw data behind them |
 
@@ -137,6 +143,7 @@ Engine tests also run in the browser: <http://localhost:5173/tests/>.
 * **AI photo triage** measures image quality for real; seal, label OCR and banned-item detection are driven by a demo selector. No vision model is wired in.
 * **Paid fleet API, SMS/WhatsApp, payments** are simulated (a ledger only). There is no email or SMS delivery, so there is no password reset by email: ops cannot reset a password either (the account owner can change it while signed in).
 * **Hub QR scanning** is by typing the 8-character code under the QR (the demo adds a "scan" shortcut). Camera scanning is not built.
+* The state lives in one process: PostgreSQL, Redis and queues are not built. `docs/SCALING-PLAN.md` says exactly what is done and what is not.
 * **Offers reach couriers only while the app is open** (an offer lasts two minutes). There is no push, SMS or WhatsApp, and no email, so passwords cannot be reset by email.
 * **The privacy notice and terms are template text** until `AHAAR_LEGAL_REVIEWED=1` is set after a lawyer has read them.
 * English only; Hindi and Marathi are not built.

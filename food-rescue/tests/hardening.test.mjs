@@ -57,8 +57,10 @@ function raw(base, method, path, { headers = {}, body } = {}) {
 
 function client(base) {
   let cookie = '';
+  let csrf = '';
   const c = async (method, path, body, headers = {}) => {
-    const r = await raw(base, method, '/api' + path, { body: method === 'POST' ? body ?? {} : undefined, headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers } });
+    const r = await raw(base, method, '/api' + path, { body: method === 'POST' ? body ?? {} : undefined, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' && csrf ? { 'X-CSRF-Token': csrf } : {}), ...headers } });
+    if (r.json?.csrf) csrf = r.json.csrf;
     const sc = r.headers['set-cookie']?.[0];
     if (sc) cookie = sc.split(';')[0].endsWith('=') ? '' : sc.split(';')[0];
     return { ...(r.json || {}), status: r.status, headers: r.headers, text: r.text };
@@ -377,7 +379,11 @@ test('config warnings name the risky ways of running the server', () => {
   assert.equal(configWarnings({ ...base, host: '0.0.0.0', secureCookies: true }).length, 1);
   assert.match(configWarnings({ ...base, mode: 'live', backupEveryMin: 0 }).join(' '), /backups switched off/);
   assert.match(configWarnings({ ...base, trustProxy: true }).join(' '), /TRUST_PROXY/);
-  assert.deepEqual(configWarnings({ ...base, mode: 'live', host: '0.0.0.0', secureCookies: true, backupEveryMin: 60 }), []);
+  const safeLive = { ...base, mode: 'live', host: '0.0.0.0', secureCookies: true, backupEveryMin: 60, requireOps2fa: true, anchorUrl: 'https://anchors.example/in', anchorEveryMin: 1440, secretKey: 'k' };
+  assert.deepEqual(configWarnings(safeLive), []);
+  assert.match(configWarnings({ ...safeLive, requireOps2fa: false }).join(' '), /Two-step sign-in/);
+  assert.match(configWarnings({ ...safeLive, anchorUrl: null }).join(' '), /anchoring/);
+  assert.match(configWarnings({ ...safeLive, secretKey: null }).join(' '), /AHAAR_SECRET_KEY/);
 });
 
 test('the backup file name and store survive odd labels', () => {

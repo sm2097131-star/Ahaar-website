@@ -14,6 +14,6 @@
     "bench": "node scripts/bench.mjs",
     "report": "node scripts/report.mjs",
     "admin": "node scripts/admin.mjs",
-    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs tests/local-backend.test.mjs tests/hardening.test.mjs tests/live.test.mjs"
+    "test": "node --test tests/node-engine.test.mjs tests/server.test.mjs tests/local-backend.test.mjs tests/hardening.test.mjs tests/live.test.mjs tests/security.test.mjs"
   }
 }

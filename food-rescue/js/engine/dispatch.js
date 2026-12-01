@@ -6,7 +6,7 @@
 //     waste-valorisation partner if the food can no longer reach a hub in time
 // All functions mutate the plain-JSON `state` and write the audit chain; `now` is always passed in.
 import { CFG } from '../config.js';
-import { MIN, uid, etaMin, roadKm, distM, sha256, otp4, round1 } from '../util.js';
+import { MIN, uid, etaMin, roadKm, distM, sha256, otp4, round1, randomDigits } from '../util.js';
 import { append } from './audit.js';
 import { LS, AS, AS_LIVE, ApiError, transition } from './statemachine.js';
 import { CATEGORIES } from './risk.js';
@@ -22,7 +22,8 @@ export const activeAssignment = (s, l) => {
   return a && AS_LIVE.has(a.state) ? a : null;
 };
 export const assignmentsOf = (s, listingId) => Object.values(s.assignments).filter((a) => a.listingId === listingId);
-export const donorOtp = (s, a) => otp4(s.donors[s.listings[a.listingId].donorId].secret, a.id);
+// The handover code is random and kept only in server state (a.otpCode). Older assignments have none: they fall back to the old derivation.
+export const donorOtp = (s, a) => a.otpCode ?? otp4(s.donors[s.listings[a.listingId].donorId].secret, a.id);
 
 export function notify(s, role, id, text, now, level = 'info') {
   s.notices.push({ at: now, role, id, text, level });
@@ -214,7 +215,7 @@ export function acceptOffer(s, aid, now) {
   a.state = AS.ACCEPTED;
   a.acceptedAt = now;
   a.hubId = hs.best.id;
-  a.otpCommit = sha256(donorOtp(s, a) + ':' + a.id); // lets the courier app check the OTP offline
+  a.otpCode = randomDigits(4); // single-use handover code; shown only to the donor, only while the courier is at the door
   l.currentHubId = hs.best.id;
   l.activeAssignmentId = a.id;
   if (l.status === LS.QUEUED) transition(l, LS.OFFERED, now);

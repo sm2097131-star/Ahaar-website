@@ -1,20 +1,20 @@
 # Ahaar backend: reports
 
-Generated 2026-12-01T04:52:04.525Z on Node v24.15.0 (commit ada9b8e). Everything below is produced by `npm run report` from the code as it is now: tests are run, a live server is probed and benchmarked, and the demo rescue is replayed to pull the product's own reports. Re-run it after any change.
+Generated 2026-12-01T05:34:33.424Z on Node v24.15.0 (commit 9821340). Everything below is produced by `npm run report` from the code as it is now: tests are run, a live server is probed and benchmarked, and the demo rescue is replayed to pull the product's own reports. Re-run it after any change.
 
 ## Scoreboard
 
 | Measure | Result |
 |---|---|
-| Automated tests | 51 of 51 pass (node-engine.test.mjs: 3, server.test.mjs: 11, local-backend.test.mjs: 6, hardening.test.mjs: 25, live.test.mjs: 6) |
+| Automated tests | 60 of 60 pass (node-engine.test.mjs: 3, server.test.mjs: 11, local-backend.test.mjs: 6, hardening.test.mjs: 25, live.test.mjs: 7, security.test.mjs: 8) |
 | Engine checks inside the browser suite | 44 |
-| Code coverage (server and shared engine) | 91.7% of lines, 79.7% of branches, 85.4% of functions |
+| Code coverage (server and shared engine) | 92.8% of lines, 80.1% of branches, 86.6% of functions |
 | Live security probes | 54 of 54 behave as designed |
-| Sign-in cost (scrypt, deliberate) | 269 ms average |
-| State poll that finds nothing new | 826 requests per second, p95 43.5 ms (24 concurrent callers) |
-| Full state snapshot (ops, the largest) | 2.12 ms to build, 24 KB (3.7 KB gzipped) |
-| Save of the whole state | 0.78 ms at demo size; 737 ms at 4,001 listings |
-| Audit chain check after one new entry | 0.07 ms at 72,033 entries (was 469 ms) |
+| Sign-in cost (scrypt, deliberate) | 91 ms average |
+| State poll that finds nothing new | 4,377 requests per second, p95 8.9 ms (24 concurrent callers) |
+| Full state snapshot (ops, the largest) | 0.49 ms to build, 24 KB (3.7 KB gzipped) |
+| Save of the whole state | 1.12 ms at demo size; 813 ms at 4,001 listings |
+| Audit chain check after one new entry | 0.03 ms at 72,033 entries (was 469 ms) |
 
 
 ## The reports

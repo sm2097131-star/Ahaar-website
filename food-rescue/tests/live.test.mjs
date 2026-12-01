@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import { config } from '../server/config.js';
 import { startServer } from '../server/app.js';
 import { listingInputFromTemplate } from '../js/templates.js';
-import { hubToken } from '../js/util.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const tmp = mkdtempSync(join(tmpdir(), 'ahaar-live-'));
@@ -44,8 +43,10 @@ function raw(base, method, path, { headers = {}, body } = {}) {
 }
 function client(base) {
   let cookie = '';
+  let csrf = '';
   const c = async (method, path, body) => {
-    const r = await raw(base, method, '/api' + path, { body: method === 'POST' ? body ?? {} : undefined, headers: cookie ? { Cookie: cookie } : {} });
+    const r = await raw(base, method, '/api' + path, { body: method === 'POST' ? body ?? {} : undefined, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' && csrf ? { 'X-CSRF-Token': csrf } : {}) } });
+    if (r.json?.csrf) csrf = r.json.csrf;
     const sc = r.headers['set-cookie']?.[0];
     if (sc) cookie = sc.split(';')[0].endsWith('=') ? '' : sc.split(';')[0];
     return { ...(r.json || {}), status: r.status, headers: r.headers, text: r.text };
@@ -152,9 +153,11 @@ test('live rescue with real accounts: org set-up, approvals, camera photos, lock
   cs = await courier.state();
   assert.equal(cs.assignments[aid].state, 'IN_TRANSIT');
   const hs = await hub.state();
+  assert.equal(hs.hubs[hid].secret, undefined, 'the hub key stays on the server');
   await courier('POST', '/courier/location', hs.hubs[hid].loc);
-  const token = hubToken(hs.hubs[hid], Date.now());
-  assert.equal((await courier('POST', `/courier/assignments/${aid}/hub/checkin`, { qrPayload: `AHR1|${hid}|${token}` })).status, 200);
+  const shown = await hub('GET', '/hub/qr');
+  assert.equal(shown.status, 200, shown.text);
+  assert.equal((await courier('POST', `/courier/assignments/${aid}/hub/checkin`, { qrPayload: shown.data.payload })).status, 200);
   assert.equal((await hub('POST', `/hub/deliveries/${aid}/inspect`, { sealOk: true, tempC: 62, accept: true })).status, 200);
   const issued = await hub('POST', `/hub/deliveries/${aid}/otp`);
   assert.equal(issued.status, 200);

@@ -9,7 +9,7 @@ import { hubToken, otp4 } from './util.js';
 // Never let engine objects leak server-only material into an API response.
 export function scrub(data) {
   return JSON.parse(JSON.stringify(data ?? null, (k, v) => {
-    if (k === 'secret' || k === 'otpCommit') return undefined;
+    if (k === 'secret' || k === 'otpCommit' || k === 'otpCode') return undefined;
     if (k === 'hubOtp' && v && typeof v === 'object' && 'hash' in v) return { issuedAt: v.issuedAt, attempts: v.attempts };
     return v;
   }));
@@ -25,11 +25,12 @@ const isLive = (l) => ![LS.REJECTED, LS.CLOSED, LS.EXPIRED, LS.CANCELLED, LS.ABO
 const donorPublic = (d) => ({ id: d.id, code: d.code, name: d.name, type: d.type, tier: d.tier, locality: d.locality, address: d.address, loc: d.loc, status: d.status });
 const donorOwn = (d) => ({ ...d, secret: undefined });
 const hubPublic = (h) => ({ ...h, secret: undefined, stats: { servedTotal: h.stats?.servedTotal ?? 0, coldChainLog: [] } });
-const hubOwn = (h) => h; // the hub manager is the legitimate holder of the key (it derives the rotating QR and receipt OTPs)
+const hubOwn = (h) => ({ ...h, secret: undefined }); // the hub key never leaves the server: the rotating code comes from GET /hub/qr and the receipt code from derived.otps
 const courierPublic = (c) => ({ id: c.id, name: c.name, class: c.class, vehicle: c.vehicle, capacityKg: c.capacityKg, hasKit: c.hasKit, hasInsulated: c.hasInsulated, loc: c.loc, speedKmph: c.speedKmph, status: c.status, currentAssignmentId: c.currentAssignmentId, virtual: c.virtual });
 const assignmentSafe = (a) => ({
   ...a,
-  otpCommit: undefined, // would let a courier brute-force the 4-digit donor OTP offline
+  otpCommit: undefined,
+  otpCode: undefined, // the donor's handover code: only the donor is ever shown it
   hubOtp: a.hubOtp ? { issuedAt: a.hubOtp.issuedAt, attempts: a.hubOtp.attempts } : undefined,
 });
 
@@ -134,7 +135,7 @@ export function buildSnapshot(rt, user, { demo, auditListing = null } = {}) {
     audit = s.audit.filter((e) => e.listingId && ids.has(e.listingId)).slice(-600);
     notices = s.notices.filter((n) => n.role === 'hub' && n.id === actor);
     derived.otps = {};
-    for (const a of asg) if (a.state === AS.AT_HUB && a.hubOtp) derived.otps[a.id] = otp4(h.secret, a.id + ':' + a.hubOtp.issuedAt);
+    for (const a of asg) if (a.state === AS.AT_HUB && a.hubOtp) derived.otps[a.id] = a.hubOtp.code ?? otp4(h.secret, a.id + ':' + a.hubOtp.issuedAt);
   }
 
   const pipeline = {};

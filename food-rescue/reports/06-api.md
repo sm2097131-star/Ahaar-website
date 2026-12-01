@@ -31,12 +31,19 @@ Every reply carries `X-Request-Id`. Successful engine calls look like `{"ok":tru
 |---|---|---|
 | `GET /health` | public |  |
 | `GET /config` | public |  |
+| `GET /stats` | public |  |
 | `GET /me` | public |  |
 | `POST /auth/login` | public |  |
 | `POST /auth/demo` | public |  |
 | `POST /auth/register` | public |  |
 | `POST /auth/logout` | public |  |
 | `POST /auth/password` | any signed-in role |  |
+| `POST /auth/totp/setup` | ops |  |
+| `POST /auth/totp/enable` | ops |  |
+| `POST /auth/totp/disable` | ops |  |
+| `GET /admin/anchors` | ops |  |
+| `POST /admin/anchors/run` | ops |  |
+| `GET /events` | any signed-in role |  |
 | `GET /state` | any signed-in role |  |
 | `POST /courier/location` | courier |  |
 | `POST /photos` | courier, hub |  |

@@ -107,8 +107,10 @@ function raw(base, method, path, { headers = {}, body } = {}) {
 }
 function session(base) {
   let cookie = '';
+  let csrf = '';
   const c = async (method, path, body, headers = {}) => {
-    const r = await raw(base, method, '/api' + path, { body: method === 'POST' ? body ?? {} : undefined, headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers } });
+    const r = await raw(base, method, '/api' + path, { body: method === 'POST' ? body ?? {} : undefined, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' && csrf ? { 'X-CSRF-Token': csrf } : {}), ...headers } });
+    if (r.json?.csrf) csrf = r.json.csrf;
     const sc = r.headers['set-cookie']?.[0];
     if (sc) cookie = sc.split(';')[0].endsWith('=') ? '' : sc.split(';')[0];
     return { ...r, ...(r.json || {}), http: r.status };
@@ -276,6 +278,7 @@ function structure() {
     ['server/db.js', 'SQLite store: users, sessions, state snapshot, append-only audit mirror, backups'],
     ['server/http.js', 'JSON in and out (gzip), security headers, body limits, origin checks, static files'],
     ['server/metrics.js', 'Request counts, latency histograms, timers and gauges'],
+    ['server/crypto.js', 'Two-step sign-in codes (RFC 6238), sealing of secrets (AES-256-GCM), per-session CSRF tokens'],
     ['server/runtime.js', 'The authoritative state, the one-second clock tick, saving, audit mirror, chain cache'],
     ['js/api.js', 'Role-based route table with ownership checks (shared with the browser and the tests)'],
     ['js/scope.js', 'What each role may see: per-role snapshots and secret scrubbing'],
@@ -418,6 +421,9 @@ ${table(['Table', 'Purpose', 'Written'], [
     ['¦state_snapshots¦', 'One row: the engine state as JSON plus its revision', 'About every 5 s when something changed (the gap stretches if saving gets slow), and on shutdown'],
     ['¦audit_log¦', 'Insert-only mirror of every audit entry, copied the moment it is written', 'Immediately, before any request can edit memory'],
     ['¦photos¦', 'Evidence photos from the in-app camera: JPEG bytes, SHA-256, who took it, server time (the engine keeps only the id and hash)', 'When a courier or hub takes a photo; deleted after 90 days'],
+    ['¦anchors¦', 'Copies of the audit chain head (entry number and hash) sent outside the server, and whether they were delivered', 'Daily in live mode, or when ops presses Anchor now'],
+    ['¦idempotency¦', 'The answer to each change that carried an Idempotency-Key, so a repeat is answered, not redone', 'After each such change; deleted after a day'],
+    ['¦app_meta¦', 'The key the server uses itself when AHAAR_SECRET_KEY is not set', 'On first start'],
   ])}
 
 SQLite runs in WAL mode with ¦synchronous=NORMAL¦. If the audit chain in the loaded snapshot fails verification (a crash during the tamper demo, or a damaged snapshot) the server restores the entries from the mirror, which is treated as the record of truth. Backups use ¦VACUUM INTO¦ to write one self-contained database file.
@@ -523,6 +529,20 @@ ${table(['#', 'Problem', 'Fix'], [
     ['L9', 'No deployment files, and the Render blueprint was the free demo only', 'Dockerfile, ¦.env.example¦, a live ¦render.yaml¦ (¦render-demo.yaml¦ for the free demo), Windows launchers, a CI workflow, and ¦docs/DEPLOY.md¦'],
   ])}
 
+## Security pass on the plan you shared
+
+The production plan (PostgreSQL, Redis, queues, object storage, real notifications) was worked through. What could be built and tested on a machine without Docker, PostgreSQL or Redis was built; the rest is listed with what it needs in ¦docs/SCALING-PLAN.md¦.
+
+${table(['#', 'Problem', 'Fix'], [
+    ['X1', 'The browser of the hub manager held the hub secret key, from which the rotating code and the receipt codes were derived', 'The key never leaves the server. The page fetches the rotating code from ¦GET /api/hub/qr¦ when the current one runs out'],
+    ['X2', 'Handover and receipt codes were derived from stored secrets, so one leaked secret revealed every code', 'Both are random single-use codes from the platform random source, kept only in server state and shown only to the donor or the hub manager. Older assignments still verify'],
+    ['X3', 'One stolen ops password could approve hubs, couriers and kitchens', 'Two-step sign-in (TOTP, RFC 6238 test vectors pass) is required before any ops change in live mode; secrets are sealed at rest; a code works once; ¦reset-totp¦ recovers a lost phone'],
+    ['X4', 'Cross-site protection rested on SameSite, Origin and Sec-Fetch-Site alone', 'A per-session token on every change (¦X-CSRF-Token¦), sent automatically by the page'],
+    ['X5', 'The audit head was not kept outside the server', 'It is sent daily to a URL (signed) and/or an append-only file, and the ops Audit tab checks every anchor against the log (matches, mismatch, missing, chain broken)'],
+    ['X6', 'A double tap or a retried request was carried out twice', '¦Idempotency-Key¦: the second request gets the first answer'],
+    ['X7', 'Every open page asked the server for its state every second', 'One open stream (¦GET /api/events¦) says when the revision moved; polling is a slow safety net'],
+  ])}
+
 ## Test count
 
 The suite grew from 20 to ${d.tests.reduce((a, f) => a + f.tests.length, 0)} tests; the new file ¦tests/hardening.test.mjs¦ holds ${d.tests.find((f) => f.file.endsWith('hardening.test.mjs')).tests.length}.
@@ -538,7 +558,7 @@ function docTests(d) {
   const files = d.tests;
   const total = files.reduce((a, f) => a + f.tests.length, 0);
   const pass = files.reduce((a, f) => a + f.tests.filter((t) => t.ok).length, 0);
-  const area = { 'server.test.mjs': 'End-to-end over HTTP: sign-in, role-scoped state, a full rescue, sign-up and approvals, restart and recovery, live mode', 'hardening.test.mjs': 'Malformed input, proxy and rate limits, password policy, sessions, metrics, backups, audit export, damaged data, operator tool', 'local-backend.test.mjs': 'The in-browser backend behaves like the server for what a visitor can do', 'live.test.mjs': 'A whole live-mode rescue (set-up, approvals, containers, camera photos, locked record), evidence photo rules, installable-app files, weak admin password', 'node-engine.test.mjs': 'The 44+ engine checks (shared with the browser test page) plus hash parity and schema presence' };
+  const area = { 'server.test.mjs': 'End-to-end over HTTP: sign-in, role-scoped state, a full rescue, sign-up and approvals, restart and recovery, live mode', 'hardening.test.mjs': 'Malformed input, proxy and rate limits, password policy, sessions, metrics, backups, audit export, damaged data, operator tool', 'local-backend.test.mjs': 'The in-browser backend behaves like the server for what a visitor can do', 'security.test.mjs': 'Random codes, the hub key kept on the server, two-step sign-in for ops, CSRF tokens, outside anchoring, idempotent requests, live updates', 'live.test.mjs': 'A whole live-mode rescue (set-up, approvals, containers, camera photos, locked record), evidence photo rules, installable-app files, weak admin password', 'node-engine.test.mjs': 'The 44+ engine checks (shared with the browser test page) plus hash parity and schema presence' };
   return md`# Test report
 
 ${pass} of ${total} tests pass. Run them with ¦npm test¦ (about ${n(files.reduce((a, f) => a + f.tests.reduce((s, t) => s + (t.ms || 0), 0), 0) / 1000, 1)} s of test time).
@@ -547,7 +567,7 @@ ${table(['File', 'Covers', 'Tests', 'Passing'], files.map((f) => [`¦${f.file}¦
 
 ## Coverage
 
-Measured with Node's built-in coverage over ¦server/¦ and ¦js/¦ while the five files above run. **${n(d.coverage.all?.line, 1)}% of lines, ${n(d.coverage.all?.branch, 1)}% of branches, ${n(d.coverage.all?.funcs, 1)}% of functions.**
+Measured with Node's built-in coverage over ¦server/¦ and ¦js/¦ while the six files above run. **${n(d.coverage.all?.line, 1)}% of lines, ${n(d.coverage.all?.branch, 1)}% of branches, ${n(d.coverage.all?.funcs, 1)}% of functions.**
 
 ${table(['File', 'Lines %', 'Branches %', 'Functions %', 'Lines not run'], d.coverage.rows.map((r) => [`¦${r.file}¦`, n(r.line, 1), n(r.branch, 1), n(r.funcs, 1), r.uncovered ? r.uncovered.split(' ').slice(0, 8).join(' ') + (r.uncovered.split(' ').length > 8 ? ' …' : '') : '']))}
 
@@ -584,7 +604,8 @@ ${table(['Threat', 'Main defences'], [
     ['Guessing or stealing passwords', 'scrypt with a per-user salt and N=2^15; policy against common and self-derived passwords; per-account and per-address sign-in limits with accurate Retry-After; identical response and equal work for unknown accounts; sessions invalidated on password change'],
     ['Stealing a session', 'HttpOnly, SameSite=Lax, Secure on HTTPS; only a SHA-256 of the token is stored; 14-day sliding expiry; 10 sessions per account; disabling an account deletes its sessions'],
     ['Acting as someone else (broken access control)', 'Role check on every route; ownership checks in the engine; per-role snapshots built from an allow-list of fields; secrets and OTP commitments stripped from every response'],
-    ['Cross-site request forgery', 'JSON-only mutations, Origin and Sec-Fetch-Site checks, SameSite cookies, no CORS headers'],
+    ['Cross-site request forgery', 'A per-session token on every change, JSON-only mutations, Origin and Sec-Fetch-Site checks, SameSite cookies, no CORS headers'],
+    ['Stolen ops password', 'Two-step sign-in (TOTP) required before any ops change in live mode; secrets sealed at rest; a code works once'],
     ['Malformed or hostile input', 'Size caps, depth limit, reserved keys dropped, malformed escapes handled, errors never include stack traces (a request id is shown instead)'],
     ['Abuse and floods', 'Per-address, per-account and per-action limits; header and request timeouts; capped metrics cardinality; bounded session count'],
     ['Reading server files over HTTP', 'Static allow-list (index.html and five folders), dot-segments refused, resolved path must stay under the root'],
@@ -603,11 +624,11 @@ ${Object.entries(byArea).map(([area, ps]) => `### ${area}\n\n${table(['Check', '
 These are real and are not solved by this pass. They are ordered by how much they matter for a first real deployment.
 
 1. **Photo evidence is stored, not proven.** In live mode the thermometer and sealed-container photos come from the in-app camera (no file picker) and are kept with the server's timestamp and a SHA-256 that goes into the audit log, so they cannot be swapped later and an old photo cannot pass as new. But a machine cannot read the thermometer in the picture, so the courier types the reading (the hub measures again on arrival, and ops can open any photo), and a courier with a modified phone could still upload a faked image. This is still the largest open risk for real food, now narrowed from "anything goes" to "needs deliberate fraud".
-2. **A hub manager's browser holds the hub's key.** It derives the rotating QR and the receipt codes there, so a hub manager (or malware on their device) can mint valid codes for their own hub. Donor handover codes do not have this property: the server computes them and sends one only to the donor, only while the courier is at the door. Moving the hub's codes server-side the same way would close it; the polling response would then need to carry the rotating code.
+2. **Anchoring protects history only if its target is outside the operator's reach.** The server sends the audit head to a URL and/or a file on a schedule and checks each anchor against the log, but if the target is a folder on the same machine, or a service the operator controls, the operator can rewrite both. Point it at something they cannot edit (an object store with retention lock, a third party).
 3. **No password reset by email or SMS.** Account recovery is the operator tool (¦scripts/admin.mjs¦), which needs shell access. There is no second factor and no sign-in alert.
 4. **Rate-limit state is in memory.** It resets on restart and is not shared between processes. Fine for one process, wrong for several (also the reason the server must stay single-process).
-5. **No CSRF token.** Protection rests on SameSite=Lax, JSON-only bodies, ¦Origin¦ and ¦Sec-Fetch-Site¦. That is sound for current browsers; an old browser that sends none of those headers on a cross-site request is the gap.
-6. **The audit chain's head is not anchored outside the server.** Whoever controls the server and database can rewrite the whole chain consistently. The mirror protects against edits in memory and against a damaged snapshot, not against the operator. Publishing the head hash daily to a place the operator cannot edit (another account, a public transparency log) closes this; ¦GET /api/admin/audit/export¦ already gives the value.
+5. **Two-step sign-in covers ops only.** Donors, couriers and hubs sign in with a password alone (there is no SMS to send a code), and a lost authenticator needs shell access (¦reset-totp¦). The sealing key is kept in the database unless ¦AHAAR_SECRET_KEY¦ is set.
+6. **Single process.** Rate limits, sessions and the clock live in one process and one SQLite file, so the server cannot be scaled out; ¦docs/SCALING-PLAN.md¦ lists what moving to PostgreSQL and Redis involves and what is done so far.
 7. **scrypt settings are the single-lane form.** N=2^15, r=8, p=1 has the memory cost of OWASP's N=2^15 profile but one lane where that profile lists three, chosen so a small host is not starved when several people sign in at once. A larger host should raise ¦AHAAR_SCRYPT_N¦ (hashes are upgraded at the next sign-in).
 8. **The CSP allows inline styles** (¦style-src 'unsafe-inline'¦) because the screens set styles from script. Scripts are restricted to the same origin, so this does not allow script injection, but it is weaker than a nonce-based policy.
 9. **Demo mode publishes its password.** Every demo account uses ¦demo1234¦. Never run demo mode on a public address with real data; the server warns at start.
@@ -820,8 +841,8 @@ Ordered by what a first real deployment would run into. Each item says why it is
 
 1. **Archive finished work out of the live state.** Move closed listings and old audit entries (older than a month, say) into their own SQLite tables, keep only a summary and the chain head in memory, and serve history from the tables on demand. *Why first:* saving is the first thing to degrade (${n(g[g.length - 1].persistMs)} ms at ${n(g[g.length - 1].listings)} listings, measured) and it blocks every request while it runs. It also shrinks backups and start-up time.
 2. **Stronger evidence.** Photos are taken in-app and stored with a server timestamp and hash, but a machine cannot read the thermometer in them and a modified phone could still send a faked image. Options: a Bluetooth thermometer that reports its reading itself, device attestation, or routine spot checks by ops against the stored photos. *Why:* every other control assumes the safety gate's evidence is true. This cannot be fixed on the server alone.
-3. **Compute the hub's QR and receipt codes on the server,** as the donor's handover code already is, so a hub manager's browser never holds the hub key. *Why:* it removes the one place a key is handed to a person's device; the cost is carrying the rotating code in the polling response.
-4. **Anchor the audit chain's head outside the operator's control.** Publish the head hash daily to a public transparency log or a second account. *Why:* turns "tamper-evident against everyone but the operator" into "against everyone". The export endpoint already produces the value.
+3. **Move the state into PostgreSQL** (with Redis for sessions, limits and a job queue), on a machine where it can be run and tested, together with a repository layer in the engine. *Why:* it removes the one-process ceiling. The full plan and its status are in ¦docs/SCALING-PLAN.md¦.
+4. **Point the audit anchor at a retention-locked store.** The mechanism is built (signed POST or file, daily, checked in the ops Audit tab); the target has to be chosen and set up. *Why:* it turns "tamper-evident against everyone but the operator" into "against everyone".
 5. **Email or SMS.** Password reset, sign-in alerts, courier offers and receipts when the app is closed (courier offers need push or SMS to be useful at all outside demo). *Why:* the operator tool is the only recovery path today.
 6. **Second factor for ops accounts.** TOTP is enough. *Why:* the ops account can approve hubs and couriers and disable others.
 7. **Move rate-limit state and sessions' hot path out of process memory** (or to a small shared store) only if a second server process is ever needed. *Why last among the hardening items:* a single process is the design; this matters only if that changes.
@@ -844,7 +865,7 @@ async function main() {
   say('routes');
   d.routes = await routes();
   say('tests (4 files)');
-  const files = ['tests/node-engine.test.mjs', 'tests/server.test.mjs', 'tests/local-backend.test.mjs', 'tests/hardening.test.mjs', 'tests/live.test.mjs'];
+  const files = ['tests/node-engine.test.mjs', 'tests/server.test.mjs', 'tests/local-backend.test.mjs', 'tests/hardening.test.mjs', 'tests/live.test.mjs', 'tests/security.test.mjs'];
   d.tests = files.map(runTestFile);
   d.engineChecks = engineCheckNames();
   say('coverage');

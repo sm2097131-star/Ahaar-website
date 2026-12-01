@@ -64,6 +64,7 @@ function dialog(cfg) {
           <button class="btn primary block" type="submit" data-act="auth.register">Create account</button></form>`
         : html`<h2 id="auth-h">Sign in</h2><form class="stack" data-form="signin" autocomplete="on">
           ${input('s-email', 'Email', 'email', { type: 'email', ac: 'username' })}${input('s-pw', 'Password', 'password', { type: 'password', ac: 'current-password' })}
+          ${d.needCode ? html`<div class="banner info">Two-step sign-in is on for this account.</div>${input('s-code', 'Code from your authenticator app', 'code', { ac: 'one-time-code', attrs: 'inputmode="numeric" maxlength="8"' })}` : ''}
           <div id="autherr"></div>
           <button class="btn primary block" type="submit" data-act="auth.signin">Sign in</button></form>`}
       ${canRegister ? html`<p class="small muted" style="margin:16px 0 0;text-align:center">${registering ? 'Already have an account?' : 'New here?'} <button type="button" class="linkbtn" data-act="auth.tab" data-t="${registering ? 'signin' : 'register'}">${registering ? 'Sign in' : 'Create an account'}</button></p>` : ''}
@@ -96,7 +97,7 @@ registerActions({
     refresh();
     setTimeout(() => document.querySelector('.modal input')?.focus(), 60);
   },
-  'auth.close': () => { dr().open = false; refresh(); },
+  'auth.close': () => { dr().open = false; dr().needCode = false; dr().code = ''; refresh(); },
   'auth.tab': (el) => { dr().tab = el.dataset.t; refresh(); },
   'auth.role': (el) => { dr().role = el.dataset.r; dr().type = undefined; refresh(); },
   'auth.locate': () => {
@@ -112,9 +113,10 @@ registerActions({
     const d = dr();
     if (!d.email || !d.password) return showError('Enter your email and password.');
     el.disabled = true;
-    const r = await login(d.email, d.password);
+    const r = await login(d.email, d.password, d.needCode ? d.code : undefined);
     el.disabled = false;
-    if (r.error) showError(r.error.message); else d.password = '';
+    if (r.error?.code === 'TOTP_REQUIRED') { d.needCode = true; d.code = ''; return refresh(); }
+    if (r.error) showError(r.error.message); else { d.password = ''; d.code = ''; d.needCode = false; }
   },
   'auth.demo': async (el) => {
     const r = await demoLogin(el.dataset.email);

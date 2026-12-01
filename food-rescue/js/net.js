@@ -21,19 +21,29 @@ export async function detectBackend() {
 }
 export const isLocalBackend = () => !!local;
 
-export async function api(method, path, body) {
+// The page sends the server's per-session token with every change, and a fresh random key so a repeated request is answered, not carried out twice.
+let csrf = null;
+export const setCsrf = (t) => { csrf = t || null; };
+const newKey = () => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+export async function api(method, path, body, opts = {}) {
   if (local) return local.handle(method, path, method === 'GET' ? undefined : body);
   try {
-    const res = await fetch('/api' + path, {
-      method,
-      credentials: 'same-origin',
-      headers: method === 'GET' ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-    });
+    const headers = method === 'GET' ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' };
+    if (method === 'POST') {
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+      headers['Idempotency-Key'] = opts.idemKey || newKey();
+    }
+    const res = await fetch('/api' + path, { method, credentials: 'same-origin', headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
     let json = null;
     try { json = await res.json(); } catch { /* non-JSON body (proxy error page) */ }
     if (!json) return { ok: false, status: res.status, error: { code: 'BAD_RESPONSE', message: `Unexpected response from the server (${res.status}).` } };
     json.status ??= res.status;
+    if (json.error?.code === 'BAD_CSRF' && !opts.retried) {
+      // the server restarted or the session was renewed: fetch a fresh token and try once more
+      const me = await api('GET', '/me');
+      if (me.csrf) { setCsrf(me.csrf); return api(method, path, body, { ...opts, retried: true }); }
+    }
     return json;
   } catch {
     return { ok: false, status: 0, error: NETWORK_ERROR };

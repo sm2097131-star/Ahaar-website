@@ -142,7 +142,14 @@ export function sha256(msg) {
   return h.map((x) => x.toString(16).padStart(8, '0')).join('');
 }
 
-// 4-digit OTP derived from a secret + salt (prototype stand-in for a server-issued, single-use OTP)
+// A one-time code from the platform's random source (works in the browser and in Node). Used for the donor handover code and the hub receipt code.
+export function randomDigits(n = 4) {
+  const b = new Uint32Array(n);
+  globalThis.crypto.getRandomValues(b);
+  return [...b].map((x) => x % 10).join('');
+}
+
+// 4-digit code derived from a secret + salt. No longer used for new codes; kept so assignments created before the change still verify.
 export function otp4(secret, salt) {
   return String(parseInt(sha256(`${secret}:${salt}`).slice(0, 8), 16) % 10000).padStart(4, '0');
 }

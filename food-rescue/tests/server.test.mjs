@@ -27,14 +27,16 @@ async function boot(over = {}) {
 // minimal cookie-keeping API client
 function client(base) {
   let cookie = '';
+  let csrf = ''; // the per-session token every change must carry
   const c = async (method, path, body, headers = {}) => {
     const res = await fetch(base + '/api' + path, {
       method,
-      headers: { ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }), ...(cookie ? { Cookie: cookie } : {}), ...headers },
+      headers: { ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }), ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' && csrf ? { 'X-CSRF-Token': csrf } : {}), ...headers },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     });
     for (const sc of res.headers.getSetCookie?.() ?? []) cookie = sc.split(';')[0].endsWith('=') ? '' : sc.split(';')[0];
     const json = await res.json();
+    if (json.csrf) csrf = json.csrf;
     return { ...json, status: res.status, headers: res.headers, raw: JSON.stringify(json) };
   };
   c.login = async (email, password = 'demo1234') => {
@@ -219,8 +221,11 @@ test('full rescue over HTTP: list, offer, safety gate, custody, hub receipt, rec
   const hub = client(s.base);
   await hub.login(emailOf(hubId));
   const hs = await hub.state();
-  assert.ok(hs.hubs[hubId].secret, 'the hub manager holds their own hub key');
-  for (const [id, h] of Object.entries(hs.hubs)) if (id !== hubId) assert.equal(h.secret, undefined);
+  for (const h of Object.values(hs.hubs)) assert.equal(h.secret, undefined, 'no hub key reaches any browser, not even the hub\'s own');
+  const shown = await hub('GET', '/hub/qr');
+  assert.equal(shown.status, 200);
+  assert.match(shown.data.payload, /^AHR1\|/);
+  assert.equal(shown.data.payload, `AHR1|${hubId}|${qr}`, 'the code the hub shows is the one a courier at the door sees in the demo');
   assert.equal((await hub('POST', `/hub/deliveries/${aid}/inspect`, { sealOk: true, tempC: 62, accept: true })).status, 200);
   const issued = await hub('POST', `/hub/deliveries/${aid}/otp`);
   assert.equal(issued.status, 200);
